@@ -1,5 +1,7 @@
 import { getDancerTiming } from "../../../gui/dancer/DancerFootwork"
 import { WaterfallManager } from "../../../gui/element/WaterfallManager"
+import { effectiveMovePreferences } from "../../../util/FootingPreferences"
+import type { Simfile } from "../../sm/Simfile"
 import { EventHandler } from "../../../util/EventHandler"
 import { Options } from "../../../util/Options"
 import { Chart } from "../../sm/Chart"
@@ -37,8 +39,7 @@ export class ParityAnalyzer extends ChartAnalyzer {
         return
       } else {
         this.terminateWorker()
-        this.chart.stats.parity = undefined
-        EventHandler.emit("parityModified")
+        if (this.active) this.clearFooting()
       }
     }
     if (item === "audio.rate") {
@@ -52,12 +53,12 @@ export class ParityAnalyzer extends ChartAnalyzer {
     }
     // The footing style is set when the worker starts, so restart it.
     // A new worker also starts with empty caches of costs.
-    if (item === "chart.parity.footingStyle") {
+    if (
+      item === "chart.parity.footingStyle" ||
+      item === "chart.parity.movePreferences"
+    ) {
       if (this.active && Options.chart.parity.enabled) {
-        this.terminateWorker()
-        this.chart.stats.parity = undefined
-        EventHandler.emit("parityModified")
-        this.initializeWorker().then(() => this.calculateAll())
+        this.restart()
       }
       return
     }
@@ -80,10 +81,29 @@ export class ParityAnalyzer extends ChartAnalyzer {
     }
   }).bind(this)
 
+  private clearFooting() {
+    this.chart.stats.parity = undefined
+    for (const note of this.chart.getNotedata())
+      if (note.parity) delete note.parity.foot
+    EventHandler.emit("parityModified", this.chart)
+  }
+
+  private restart() {
+    this.terminateWorker()
+    this.clearFooting()
+    this.initializeWorker().then(() => this.calculateAll())
+  }
+
+  private songMovesChanged = (song: Simfile) => {
+    if (this.active && Options.chart.parity.enabled && song === this.chart.sm)
+      this.restart()
+  }
+
   constructor(chart: Chart) {
     super(chart)
 
     EventHandler.on("userOptionUpdated", this.eventHandler)
+    EventHandler.on("songFootingChanged", this.songMovesChanged)
   }
 
   recalculate(startBeat: number, endBeat: number) {
@@ -98,6 +118,7 @@ export class ParityAnalyzer extends ChartAnalyzer {
   // This is good for long/complex charts
   workerCalculate(startBeat: number, endBeat: number) {
     if (!this.active || !Options.chart.parity.enabled || this.disabled) return
+    const worker = this.worker
     const start = performance.now()
     const notedata = this.chart.getNotedata()
     this.postMessage({
@@ -109,6 +130,7 @@ export class ParityAnalyzer extends ChartAnalyzer {
       debug: Options.debug.parity.showDebug || Options.debug.parity.showGraph,
     })
       .then(event => {
+        if (this.worker !== worker) return
         // Debug deltas must still be applied in worker order when the user
         // changes rate again while a calculation is running.
         const staleRate =
@@ -122,7 +144,7 @@ export class ParityAnalyzer extends ChartAnalyzer {
             if (foot) {
               if (!note.parity) note.parity = {}
               note.parity.foot = foot
-            }
+            } else if (note.parity) delete note.parity.foot
           })
         if (!this.chart.stats.parity) {
           this.chart.stats.parity = {
@@ -157,6 +179,7 @@ export class ParityAnalyzer extends ChartAnalyzer {
           }
         } else if (!staleRate) {
           Object.assign(this.chart.stats.parity, event.data)
+          this.chart.stats.parity.moveConflict = event.data.moveConflict
         }
         if (event.debug) {
           // Incrementally recreate the debug data instead of sending it over
@@ -207,10 +230,12 @@ export class ParityAnalyzer extends ChartAnalyzer {
         }
 
         this.chart.stats.parity.debugTime = performance.now() - start
-        if (!staleRate) EventHandler.emit("parityModified")
+        if (!staleRate) EventHandler.emit("parityModified", this.chart)
       })
       .catch(error => {
+        if (this.worker !== worker) return
         console.error("Failed to calculate parity:", error)
+        EventHandler.emit("footingCalculationFailed", this.chart)
         // Parity data is cleared when parity is disabled mid-calculation
         if (this.chart.stats.parity)
           this.chart.stats.parity.debugTime = performance.now() - start
@@ -218,20 +243,25 @@ export class ParityAnalyzer extends ChartAnalyzer {
   }
 
   async onLoad() {
-    await this.initializeWorker()
     this.active = true
-    this.calculateAll()
+    if (!Options.chart.parity.enabled) return
+    await this.initializeWorker()
+    if (this.active) this.calculateAll()
   }
 
   onUnload(): void {
     this.terminateWorker()
     this.active = false
+    this.clearFooting()
   }
 
   reset() {}
 
   destroy() {
+    this.active = false
+    this.terminateWorker()
     EventHandler.off("userOptionUpdated", this.eventHandler)
+    EventHandler.off("songFootingChanged", this.songMovesChanged)
   }
 
   async initializeWorker() {
@@ -256,6 +286,7 @@ export class ParityAnalyzer extends ChartAnalyzer {
     this.postMessage({
       type: "init",
       gameType: this.chart.gameType.id,
+      moves: effectiveMovePreferences(this.chart.sm),
       footing: FOOTING_STYLES.includes(
         Options.chart.parity.footingStyle as FootingStyle
       )
@@ -270,6 +301,7 @@ export class ParityAnalyzer extends ChartAnalyzer {
         "error"
       )
       this.disabled = true
+      EventHandler.emit("footingCalculationFailed", this.chart)
     })
   }
 

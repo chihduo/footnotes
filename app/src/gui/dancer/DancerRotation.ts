@@ -221,11 +221,17 @@ export function selectDanceRotation(
   notes: Notedata,
   timing: DancerTiming,
   original: ParityComputeData,
-  solve: (notes: Notedata, timing: DancerTiming) => ParityComputeData | null
+  solve: (
+    notes: Notedata,
+    timing: DancerTiming,
+    columns: number[]
+  ) => ParityComputeData | null,
+  allowed?: (candidate: ReturnType<typeof assemble>) => boolean,
+  fixedPlanBlocked = false
 ) {
   const { rate } = timing
   const front = new DancerStepPlan(original, layout, timing)
-  let bestCount = front.fastSteps.length
+  let bestCount = fixedPlanBlocked ? Infinity : front.fastSteps.length
   if (!bestCount) return
   const rows = turnRows(notes, timing)
   if (!rows.length || rows.some(row => !Number.isFinite(row.second))) return
@@ -245,10 +251,9 @@ export function selectDanceRotation(
       .map(n => ({ ...n, col: columns[n.col] }))
       .sort((a, b) => a.beat - b.beat || a.col - b.col)
     const timingInFrame = relativeTiming(timing, columns)
-    const relative = solve(local, timingInFrame)
+    const relative = solve(local, timingInFrame, columns)
     if (
-      !relative ||
-      relative.rowTimestamps.length !== original.rowTimestamps.length ||
+      relative?.rowTimestamps.length !== original.rowTimestamps.length ||
       relative.rowTimestamps.some(
         (r, i) =>
           r.beat !== original.rowTimestamps[i].beat ||
@@ -257,6 +262,12 @@ export function selectDanceRotation(
     )
       continue
     const plan = new DancerStepPlan(relative, layout, timingInFrame)
+    const legal = allowed
+      ? (bridge: TurnBridge) =>
+          allowed(
+            assemble(front, original, { bridge, relative, plan, columns }, rate)
+          )
+      : undefined
     const accept = (bridge: TurnBridge, count: number) => {
       best = { bridge, relative, plan, columns }
       bestCount = count
@@ -273,11 +284,19 @@ export function selectDanceRotation(
         angle,
       }
       const tracks = turnAtCenter(turn.start, 0, angle, rate)
-      accept({ turn, tracks, steps: [] }, fast.length)
+      const bridge = { turn, tracks, steps: [] }
+      if (!legal || legal(bridge)) accept(bridge, fast.length)
     }
     if (!bestCount) continue
     if (quarters === 2) {
-      const bridge = findChartedHalfTurn(rows, front, plan, rate, bestCount)
+      const bridge = findChartedHalfTurn(
+        rows,
+        front,
+        plan,
+        rate,
+        bestCount,
+        legal
+      )
       if (bridge) accept(bridge, bridge.warningRows)
     } else {
       let prefix = 0,
@@ -293,7 +312,7 @@ export function selectDanceRotation(
         const count = prefix + fast.length - suffix
         if (count >= bestCount) continue
         const bridge = restTurn(front, plan, rest, angle, columns, rate)
-        if (bridge) accept(bridge, count)
+        if (bridge && (!legal || legal(bridge))) accept(bridge, count)
       }
     }
   }
@@ -306,5 +325,6 @@ export function selectDanceRotation(
     layout,
     timing
   )
-  if (joined.fastSteps.length < front.fastSteps.length) return selected
+  if (fixedPlanBlocked || joined.fastSteps.length < front.fastSteps.length)
+    return selected
 }

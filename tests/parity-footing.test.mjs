@@ -23,6 +23,12 @@ const { DancerMotion, BODY_TURN_LIMIT, HIP_SPEED_LIMIT } =
 const { STAGE_LAYOUTS } = await vite.ssrLoadModule(
   "/app/src/chart/stats/parity/StageLayouts.ts"
 )
+const { DEFAULT_MOVES, readMovePreferences } = await vite.ssrLoadModule(
+  "/app/src/chart/stats/parity/FootingMoves.ts"
+)
+const { firstChangedFootingBeat } = await vite.ssrLoadModule(
+  "/app/src/gui/dancer/FootingComparison.ts"
+)
 delete globalThis.self
 await vite.close()
 
@@ -447,6 +453,243 @@ function halfTurnNotes(mirror = false) {
     }))
     .sort((a, b) => a.beat - b.beat || a.col - b.col)
 }
+
+function moveEngine(moves, style = "Minimal effort", type = "dance-single") {
+  return new ParityInternals(type, style, { ...DEFAULT_MOVES, ...moves })
+}
+
+test("unset and legacy move settings follow all four style defaults", () => {
+  for (const settings of [
+    undefined,
+    null,
+    {},
+    [null, { move: "future", choice: "allow" }],
+  ])
+    assert.deepEqual(readMovePreferences(settings), DEFAULT_MOVES)
+  assert.deepEqual(
+    readMovePreferences([
+      { move: "swing", choice: "allow" },
+      { move: "crossed", choice: "sometimes" },
+    ]),
+    { swing: "allow", crossed: "default" }
+  )
+  for (const style of FOOTING_STYLES) {
+    const notes = halfTurnNotes()
+    assert.deepEqual(
+      playRotation(moveEngine({}, style), notes).parity,
+      playRotation(new ParityInternals("dance-single", style), notes).parity
+    )
+  }
+})
+
+test("allowing a side swing can reduce fast steps without forcing the move", () => {
+  const beatLength = 0.12
+  const notes = [2, 1, 1, 1, 1, 0, 1, 3, 0, 2].map((col, beat) =>
+    note(beat, col)
+  )
+  const baseline = playRotation(moveEngine({}), notes, { beatLength })
+  const allowed = playRotation(moveEngine({ swing: "allow" }), notes, {
+    beatLength,
+  })
+  const excluded = playRotation(moveEngine({ swing: "exclude" }), notes, {
+    beatLength,
+  })
+  const swings = p =>
+    [1, 2].reduce(
+      (n, anchor) => n + swingCount(p.states.slice(1, -1), anchor, 0, 3),
+      0
+    )
+  assert.equal(swings(baseline.parity), 0)
+  assert.ok(swings(allowed.parity) > 0)
+  assert.equal(swings(excluded.parity), 0)
+  assert.equal(excluded.parity.moveConflict, undefined)
+  assert.equal(baseline.motion.fastSteps.length, 2)
+  assert.equal(allowed.motion.fastSteps.length, 1)
+  assert.equal(
+    firstChangedFootingBeat(
+      baseline.parity,
+      baseline.motion,
+      allowed.parity,
+      allowed.motion
+    ),
+    0
+  )
+  assert.equal(
+    firstChangedFootingBeat(
+      allowed.parity,
+      allowed.motion,
+      allowed.parity,
+      allowed.motion
+    ),
+    undefined
+  )
+  const easy = [note(0, 0), note(1, 3)]
+  assert.deepEqual(
+    moveEngine({ swing: "allow" }).compute(0, 1, easy),
+    moveEngine({}).compute(0, 1, easy)
+  )
+})
+
+test("a forced swing stops published assignments before the conflict and an edit can remove it", () => {
+  for (const type of ["dance-single", "dance-double"]) {
+    const off = type === "dance-single" ? 0 : 4
+    const notes = [
+      note(0, off, left),
+      note(0, off + 2, right, 4),
+      note(1, off + 3, left),
+      note(2, off),
+      note(3, off + 3),
+    ]
+    const engine = moveEngine({ swing: "exclude" }, "Minimal effort", type)
+    const result = engine.compute(0, 3, notes)
+    assert.deepEqual(result.moveConflict, { beat: 1, moves: ["swing"] })
+    assert.deepEqual(
+      result.rowTimestamps.map(r => r.beat),
+      [0]
+    )
+    assert.equal(result.parityLabels.size, 2)
+    assert.equal(result.parityLabels.get("1.000-" + (off + 3)), undefined)
+    assert.deepEqual(
+      engine.bestPath.slice(1, -1),
+      result.states.slice(1, -1).map(s => s.toKey())
+    )
+    const allowed = moveEngine(
+      { swing: "allow" },
+      "Minimal effort",
+      type
+    ).compute(0, 3, notes)
+    assert.equal(allowed.moveConflict, undefined)
+    assert.equal(allowed.parityLabels.get("1.000-" + (off + 3)), left)
+
+    // With the specific foot assignment removed a heel/toe bracket can keep
+    // the same shoe on the hold and play the tap without a swing.
+    notes[2] = note(1, off + 3)
+    const edited = engine.compute(1, 1, notes)
+    assert.equal(edited.moveConflict, undefined)
+    assert.ok(
+      edited.states
+        .slice(1, -1)
+        .every(s =>
+          [right, Foot.RIGHT_TOE].includes(s.combinedColumns[off + 2])
+        )
+    )
+    assert.equal(
+      swingCount(edited.states.slice(1, -1), off + 2, off, off + 3),
+      0
+    )
+    assert.deepEqual(
+      edited,
+      moveEngine({ swing: "exclude" }, "Minimal effort", type).compute(
+        0,
+        3,
+        notes
+      )
+    )
+  }
+})
+
+test("a screen-facing cross can be excluded even when its alternative adds a fast step", () => {
+  const notes = holdSequence().slice(0, -1)
+  const allowed = playSequence(moveEngine({ crossed: "allow" }), notes, 1.25)
+  const excluded = playSequence(moveEngine({ crossed: "exclude" }), notes, 1.25)
+  const reversed = s =>
+    s.combinedColumns[0] === right && s.combinedColumns[3] === left
+  assert.ok(allowed.parity.states.some(reversed))
+  assert.ok(!excluded.parity.states.some(reversed))
+  assert.ok(excluded.motion.fastSteps.length > allowed.motion.fastSteps.length)
+  assert.equal(excluded.parity.moveConflict, undefined)
+  for (const style of FOOTING_STYLES.filter(s => s !== "Free style")) {
+    const forced = [note(0, 0, right), note(0, 3, left)]
+    const blocked = moveEngine({ crossed: "exclude" }, style).compute(
+      0,
+      0,
+      forced
+    )
+    assert.deepEqual(blocked.moveConflict, { beat: 0, moves: ["crossed"] })
+    assert.equal(blocked.parityLabels.size, 0)
+    assert.deepEqual(blocked.rowTimestamps, [])
+    assert.equal(
+      moveEngine({ crossed: "allow" }, style)
+        .compute(0, 0, forced)
+        .parityLabels.get("0.000-0"),
+      right
+    )
+  }
+})
+
+test("excluding a screen-facing cross still permits either charted half-turn and a turn in the intro", () => {
+  for (const mirror of [false, true]) {
+    const notes = halfTurnNotes(mirror)
+    const { parity, motion } = playRotation(
+      moveEngine({ crossed: "exclude" }, "Free style"),
+      notes
+    )
+    assert.equal(parity.moveConflict, undefined)
+    assert.equal(Math.abs(motion.turn.angle), Math.PI)
+    const last = motion.sample(notes.at(-1).second)
+    assert.deepEqual([last.left.heel, last.right.heel], [3, 0])
+  }
+  const notes = [note(0, 0, right), note(0, 3, left)].map(n => ({
+    ...n,
+    second: 4,
+  }))
+  const engine = moveEngine({ crossed: "exclude" }, "Free style")
+  const fixed = playRotation(engine, notes, { lead: 4, fixed: true })
+  assert.deepEqual(fixed.parity.moveConflict, { beat: 0, moves: ["crossed"] })
+  const { parity, motion } = playRotation(engine, notes, { lead: 4 })
+  assert.ok(motion.turn.end <= 4)
+  assert.equal(parity.moveConflict, undefined)
+  assert.equal(parity.parityLabels.get("0.000-0"), right)
+  assert.equal(parity.parityLabels.get("0.000-3"), left)
+})
+
+test("a turn can clear an early cross and still stop at a later forced swing around physical Up", () => {
+  const beatLength = 0.32,
+    lead = 4
+  const notes = [
+    note(0, 0, right),
+    note(0, 3, left),
+    note(1, 2, right, 4),
+    note(1, 3, left),
+    note(2, 0, left),
+    note(3, 3, left),
+  ].map(n => ({ ...n, second: lead + n.beat * beatLength }))
+  const engine = moveEngine(
+    { swing: "exclude", crossed: "exclude" },
+    "Free style"
+  )
+  const fixed = playRotation(engine, notes, { lead, beatLength, fixed: true })
+  assert.deepEqual(fixed.parity.moveConflict, { beat: 0, moves: ["crossed"] })
+  const { parity, motion } = playRotation(engine, notes, { lead, beatLength })
+  assert.deepEqual(parity.moveConflict, { beat: 2, moves: ["swing"] })
+  assert.deepEqual(
+    parity.rowTimestamps.map(r => r.beat),
+    [0, 1]
+  )
+  assert.equal(parity.parityLabels.get("0.000-0"), right)
+  assert.equal(parity.parityLabels.get("1.000-2"), right)
+  assert.ok(!parity.parityLabels.has("2.000-0"))
+  assert.ok(Math.abs(motion.sample(lead + beatLength).heading) >= Math.PI / 2)
+  assert.ok(
+    parity.choreography.tracks
+      .flat()
+      .every(c => c.second < lead + 2 * beatLength)
+  )
+  assert.ok(motion.sample(lead + beatLength).right.holding)
+})
+
+test("the move preferences leave Pump diagonals available", () => {
+  const notes = [note(0, 0, left), note(0, 2, right), note(1, 4, left)]
+  const ordinary = moveEngine({}, "Natural", "pump-single").compute(0, 1, notes)
+  assert.deepEqual(
+    moveEngine(
+      { swing: "exclude", crossed: "exclude" },
+      "Natural",
+      "pump-single"
+    ).compute(0, 1, notes),
+    ordinary
+  )
+})
 
 function checkTurnMotion(motion, rate) {
   const { start, end } = motion.turn

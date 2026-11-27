@@ -17,7 +17,7 @@ Rhythm games call this the chart's parity, and Footnotes works it out with SMEdi
 9. **Keep holds pressed.** The shoe stays in contact with the panel through the end of the hold.
 10. **Use the heel and toes together when needed.** If three arrows fall together, or a jump comes during a hold, one foot can cover two neighboring panels. When one hold ends exactly as a neighboring hold begins, the foot can also pivot with the heel on one panel and the toes on the other.
 
-On four-panel singles, **Free style** can turn 90° or 180° during the intro, turn sideways during a break, or follow charted taps and jumps into a half-turn. It chooses at most one turn, and only when the shoes and body have time to rotate and the whole chart has fewer rows marked **Fast steps** at your playback rate. After a half-turn, the left foot can stand on Right and the right foot on Left with the legs side by side. The arrow labels still name the physical foot. The dancer faces the screen again after the song.
+On four-panel singles, **Free style** can turn 90° or 180° during the intro, turn sideways during a break, or follow charted taps and jumps into a half-turn. It chooses at most one turn when the shoes and body have time to rotate. A turn can reduce the number of rows marked **Fast steps** at your playback rate or make a passage playable with your move preferences. After a half-turn, the left foot can stand on Right and the right foot on Left with the legs side by side. The arrow labels still name the physical foot. The dancer faces the screen again after the song.
 
 ## How fast is slow?
 
@@ -81,6 +81,21 @@ The **Footing** menu in the bottom bar lets you choose a footing style while you
 
 All styles check foot crossings, hold contacts and fast steps.
 The bot switches to the new footing straight away.
+
+## Move preferences
+
+Open **Footing → Move preferences…** in the bottom bar. On dance singles and doubles you can adjust two moves independently.
+
+| Move | What the dancer does |
+| --- | --- |
+| Side-to-side swing | Keeps one foot on Up or Down while the other travels between Left and Right. |
+| Crossed feet on Left and Right | Faces the screen with the left foot on Right and the right foot on Left. Free style can still turn around and reach those arrows with uncrossed legs. |
+
+**Style default** follows the selected footing style. **Allow** lets the bot choose the move when it helps. **Exclude** keeps the move out of the suggested steps. The pad examples use blue **L** for the left foot and orange **R** for the right foot.
+
+**Apply** remembers your choices across songs on this device and recalculates at the current playback position. Compare the **Fast steps** counts at your current speed, then choose **Show first changed beat** to see where the new footing starts to differ. **Restore defaults** resets both choices when you apply.
+
+If the bot cannot complete a passage with your exclusions, the Footing control shows the first affected beat. The music can continue, and the bot shows foot assignments up to that beat. Choose **Show affected beat** to inspect it or **Allow for this song** to make a temporary exception across difficulties in the current song. Opening another song or reloading uses your saved choices.
 
 ## When the footing looks wrong
 

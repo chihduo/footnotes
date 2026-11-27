@@ -189,8 +189,22 @@ export default function DancerStage({
         lastTime = NaN
       }
       if (!motion) return
+      const conflict = chart.stats.parity?.moveConflict
+      const conflictMessage =
+        conflict && `Footing conflict at beat ${+conflict.beat.toFixed(3)}`
+      const visualTime = chartView.getVisualTime()
+      if (conflict && visualTime >= chart.getSecondsFromBeat(conflict.beat)) {
+        sprite.visible = false
+        fastButton.hidden = true
+        if (conflictMessage && instruction.textContent !== conflictMessage)
+          instruction.textContent = conflictMessage
+        if (warning.textContent) warning.textContent = ""
+        lastTime = NaN
+        return
+      }
+      fastButton.hidden = !practice || !motion.fastSteps.length
       // The chart clock keeps running through the return steps after the audio.
-      const time = Math.min(chartView.getVisualTime(), motion.restTime)
+      const time = Math.min(visualTime, motion.restTime)
       if (time === lastTime) return
       lastTime = time
       const pose = motion.sample(time)
@@ -200,7 +214,7 @@ export default function DancerStage({
       const tip = !states
         ? "Calculating footing…"
         : states.length <= 2
-          ? "No steps in this chart"
+          ? (conflictMessage ?? "No steps in this chart")
           : pose.coaching
       if (warning.textContent !== pose.paceWarning)
         warning.textContent = pose.paceWarning

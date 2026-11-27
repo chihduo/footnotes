@@ -35,18 +35,28 @@ import {
   ParityOutboundGetDebugMessage,
   ParityOutboundInitMessage,
 } from "./ParityWebWorkerTypes"
+import {
+  DEFAULT_MOVES,
+  type FootingMove,
+  type MoveConflict,
+  type MovePreferences,
+} from "./FootingMoves"
 import { calculateRowStats } from "./RowStatCalculator"
 import { STAGE_LAYOUTS, StageLayout } from "./StageLayouts"
 
 const SECOND_EPSILON = 0.0005
 
 type PathPriority = "style" | "swings" | "uncrossed"
+type RowConflict = MoveConflict & { row: number }
+type PhysicalPath = { keys: string[]; cost: number }
 
 interface FootingPath {
   cost: number
   reversed: number
   swings: number
   contactCost: number
+  requiredContactCost: number
+  firstExcludedRow: number
   path: string
 }
 
@@ -71,6 +81,7 @@ export class ParityInternals {
   private readonly costCalc: ParityCostCalculator
   private readonly layout: StageLayout
   private readonly footing: FootingStyle
+  private readonly strictMoves: boolean
 
   private readonly initialRow = {
     notes: [],
@@ -148,7 +159,12 @@ export class ParityInternals {
   notedataRows: Row[] = []
   nodeRows: { beat: number; nodes: ParityGraphNode[] }[] = []
 
-  constructor(gameType: string, footing: FootingStyle = "Natural") {
+  constructor(
+    gameType: string,
+    footing: FootingStyle = "Natural",
+    private readonly moves: Readonly<MovePreferences> = DEFAULT_MOVES,
+    worldToLocal?: number[]
+  ) {
     this.notedataRows = []
     this.layout = STAGE_LAYOUTS[gameType]
     if (!this.layout) {
@@ -156,7 +172,15 @@ export class ParityInternals {
     }
 
     this.footing = footing
-    this.costCalc = new ParityCostCalculator(gameType, undefined, footing)
+    this.strictMoves =
+      this.layout.lateralSupports.length > 0 &&
+      (moves.swing === "exclude" || moves.crossed === "exclude")
+    this.costCalc = new ParityCostCalculator(
+      gameType,
+      undefined,
+      footing,
+      moves.swing === "exclude" ? worldToLocal : undefined
+    )
     this.initialNode = new ParityGraphNode(
       new ParityState(this.initialRow, [], new Array(5).fill(-1))
     )
@@ -171,42 +195,96 @@ export class ParityInternals {
     notedata: Notedata,
     timing?: DancerTiming
   ) {
-    const original = this.computeFixedFacing(
-      startBeat,
-      endBeat,
-      notedata,
-      timing
-    )
+    const original = this.planFixedFacing(startBeat, endBeat, notedata, timing)
+    if (!original) return null
+    const conflict = this.firstConflict(this.bestPath!)
     if (
-      !original ||
-      this.footing !== "Free style" ||
-      this.layout.name !== "dance-single" ||
-      !timing ||
-      !Number.isFinite(timing.rate) ||
-      timing.rate <= 0
-    )
-      return original
-    original.plannedRate = timing.rate
+      this.footing === "Free style" &&
+      this.layout.name === "dance-single" &&
+      timing &&
+      Number.isFinite(timing.rate) &&
+      timing.rate > 0
+    ) {
+      const rotated = this.rotatedPlan(notedata, timing, original, conflict)
+      if (rotated) return rotated
+    }
+    return this.validPrefix(original, conflict)
+  }
+
+  private rotatedPlan(
+    notedata: Notedata,
+    timing: DancerTiming,
+    original: ParityComputeData,
+    fixedConflict?: RowConflict
+  ) {
+    let partial:
+      | {
+          path: PhysicalPath
+          choreography: DancerChoreography
+          conflict: RowConflict
+        }
+      | undefined
     const rotation = selectDanceRotation(
       notedata,
       timing,
       original,
-      (local, frameTiming) =>
-        new ParityInternals(this.layout.name, this.footing).computeFixedFacing(
+      (local, frameTiming, columns) =>
+        new ParityInternals(
+          this.layout.name,
+          this.footing,
+          {
+            ...this.moves,
+            crossed:
+              this.moves.crossed === "exclude" ? "default" : this.moves.crossed,
+          },
+          columns
+        ).planFixedFacing(
           local[0]?.beat ?? 0,
           local.at(-1)?.beat ?? 0,
           local,
           frameTiming
-        )
+        ),
+      this.strictMoves
+        ? candidate => {
+            const path = this.physicalPath(candidate.actions)
+            if (!path) return false
+            const conflict = this.firstConflict(
+              path.keys,
+              candidate.choreography
+            )
+            if (!conflict) return true
+            // A turn can get past a crossed stance even when a later required
+            // swing blocks every plan. Preserve the longer playable passage.
+            if (
+              fixedConflict &&
+              conflict.row > (partial?.conflict.row ?? fixedConflict.row)
+            )
+              partial = { path, choreography: candidate.choreography, conflict }
+            return false
+          }
+        : undefined,
+      !!fixedConflict
     )
-    if (!rotation) return original
+    const path = rotation ? this.physicalPath(rotation.actions) : partial?.path
+    if (!path) return
+    this.bestPath = path.keys
+    this.bestPathSet = new Set(path.keys)
+    this.bestPathCost = path.cost
+    const result = this.pathResult(
+      path.keys,
+      undefined,
+      timing.rate,
+      rotation?.choreography ?? partial?.choreography
+    )
+    return rotation ? result : this.validPrefix(result, partial?.conflict)
+  }
 
-    // Follow the selected physical actions in the original graph so the
-    // editor's labels, holds, overrides and debug path agree with the dancer.
+  // Project a turned plan back onto the chart's physical arrows and overrides.
+  private physicalPath(actions: Foot[][]): PhysicalPath | undefined {
     let previous = this.initialNode,
       cost = 0
     const path = [previous.key]
-    for (const [i, action] of rotation.actions.entries()) {
+    for (const [i, action] of actions.entries()) {
       const key = this.initResultState(
         previous.state,
         this.notedataRows[i],
@@ -214,19 +292,82 @@ export class ParityInternals {
       ).toKey()
       const edge = previous.children.get(key),
         node = this.nodeMap.get(key)
-      if (!edge || !node) return original
+      if (!edge || !node) return
       cost += edge.TOTAL
       path.push(key)
       previous = node
     }
     path.push(this.endNode.key)
+    return { keys: path, cost }
+  }
+
+  private firstConflict(path: string[], choreography?: DancerChoreography) {
+    if (!this.strictMoves) return
+    const nodes = this.pathNodes(path)
+    for (let i = 0; i < nodes.length - 2; i++) {
+      const row = this.notedataRows[i]
+      const edge = nodes[i].children.get(nodes[i + 1].key)!
+      const moves: FootingMove[] = []
+      if (this.moves.swing === "exclude" && edge.ANCHORED_SWING)
+        moves.push("swing")
+      if (
+        this.moves.crossed === "exclude" &&
+        edge.REVERSED_SIDES &&
+        (!choreography || row.second <= choreography.turn.start)
+      )
+        moves.push("crossed")
+      if (moves.length) return { row: i, beat: row.beat, moves }
+    }
+  }
+
+  private validPrefix(data: ParityComputeData, conflict?: RowConflict) {
+    if (!conflict) return data
+    // A diagnostic path can contain the forced move. Publish only the valid
+    // prefix, so the dancer and the note highlights never suggest it.
+    const path = this.bestPath!.slice(0, conflict.row + 1)
+    path.push(this.endNode.key)
     this.bestPath = path
     this.bestPathSet = new Set(path)
-    this.bestPathCost = cost
-    return this.pathResult(path, undefined, timing.rate, rotation.choreography)
+    const nodes = this.pathNodes(path)
+    this.bestPathCost = nodes
+      .slice(1, -1)
+      .reduce(
+        (cost, node, i) => cost + nodes[i].children.get(node.key)!.TOTAL,
+        0
+      )
+    const blockedSecond = this.notedataRows[conflict.row].second
+    const beforeConflict = (event: { second: number; beat: number }) =>
+      event.second < blockedSecond ||
+      (event.second === blockedSecond && event.beat < conflict.beat)
+    const choreography = data.choreography && {
+      ...data.choreography,
+      tracks: data.choreography.tracks.map(track =>
+        track.filter(beforeConflict)
+      ),
+      stances: data.choreography.stances.filter(beforeConflict),
+    }
+    return {
+      ...this.pathResult(
+        path,
+        data.crossingPlan,
+        data.plannedRate,
+        choreography
+      ),
+      moveConflict: { beat: conflict.beat, moves: conflict.moves },
+    }
   }
 
   computeFixedFacing(
+    startBeat: number,
+    endBeat: number,
+    notedata: Notedata,
+    timing?: DancerTiming
+  ) {
+    const data = this.planFixedFacing(startBeat, endBeat, notedata, timing)
+    return data && this.validPrefix(data, this.firstConflict(this.bestPath!))
+  }
+
+  private planFixedFacing(
     startBeat: number,
     endBeat: number,
     notedata: Notedata,
@@ -267,7 +408,7 @@ export class ParityInternals {
       return null
     }
 
-    return this.pathResult(this.bestPath, crossingPlan)
+    return this.pathResult(this.bestPath, crossingPlan, timing?.rate)
   }
 
   private pathResult(
@@ -279,7 +420,8 @@ export class ParityInternals {
     const bestNodes = this.pathNodes(path)
     const parityLabels = new Map<string, Foot>()
 
-    this.notedataRows.forEach((row, idx) => {
+    const rows = this.notedataRows.slice(0, bestNodes.length - 2)
+    rows.forEach((row, idx) => {
       const bestOption = bestNodes[idx + 1]
       bestOption.state.combinedColumns.forEach((foot, col) => {
         if (foot == Foot.NONE) return
@@ -296,7 +438,7 @@ export class ParityInternals {
 
     const rowStats = calculateRowStats(
       bestNodes,
-      this.notedataRows,
+      rows,
       this.layout,
       this.footing,
       choreography
@@ -304,7 +446,7 @@ export class ParityInternals {
 
     this.debugStats.rowStatsUpdateTime = performance.now() - rowStatsTimeStart
 
-    const rowTimestamps = this.notedataRows.map(row => {
+    const rowTimestamps = rows.map(row => {
       return {
         beat: row.beat,
         second: row.second,
@@ -768,7 +910,7 @@ export class ParityInternals {
       if (
         !next ||
         next.reversed >= original.reversed ||
-        next.swings > original.swings
+        (this.moves.swing !== "allow" && next.swings > original.swings)
       )
         break
       const nodes = this.pathNodes(next.path.split("*"))
@@ -803,18 +945,27 @@ export class ParityInternals {
     // Keep the style's original solution when it already avoids these swings.
     // Otherwise an earlier step, even before an edited row, can free the
     // support foot. Replan the whole chart using the same legal graph edges.
-    if (best?.swings) {
+    if (best?.swings && this.moves.swing === "default") {
       best = this.findBestPath(-1, "swings")
       this.debugStats.cachedBestRows = 0
     }
     let crossingPlan: "original" | "uncrossed" | undefined
-    if (best?.reversed && timing) {
+    if (best?.reversed && timing && this.moves.crossed === "default") {
       const next = this.tryUncrossedPath(best, timing)
       crossingPlan = next === best ? "original" : "uncrossed"
       best = next
       this.debugStats.cachedBestRows = 0
     }
     this.bestPath = best?.path.split("*")
+    if (this.bestPath && this.strictMoves) {
+      const nodes = this.pathNodes(this.bestPath)
+      if (
+        nodes.some(
+          (node, i) => i > 0 && nodes[i - 1].children.get(node.key)?.HOLD_PIVOT
+        )
+      )
+        crossingPlan = "uncrossed"
+    }
     this.bestPathCost = best?.cost ?? 0
     this.bestPathSet = new Set(this.bestPath ?? [])
     if (!best) console.error("No best path found")
@@ -834,6 +985,8 @@ export class ParityInternals {
       reversed: 0,
       swings: 0,
       contactCost: 0,
+      requiredContactCost: 0,
+      firstExcludedRow: Number.MAX_VALUE,
       path: this.initialNode.key,
     })
     const finish = new Map<string, Record<string, number>>([
@@ -841,7 +994,9 @@ export class ParityInternals {
     ])
     for (let row = firstRow; row < this.notedataRows.length; row++) {
       const rowBest = new Map<string, FootingPath>()
-      const allowPivot = priority === "uncrossed" && !skipPivots?.has(row + 1)
+      const allowPivot =
+        (priority === "uncrossed" || this.moves.crossed === "exclude") &&
+        !skipPivots?.has(row + 1)
       for (const node of this.nodeRows[row]?.nodes ?? [this.initialNode]) {
         const prefix = previous.get(node.key)
         if (!prefix) continue
@@ -855,16 +1010,32 @@ export class ParityInternals {
             prefix.contactCost +
             (edge.CONTACT_COST ?? 0) -
             (allowPivot ? (edge.HOLD_PIVOT ?? 0) : 0)
+          // Holds, mines and impossible contacts come first. A legal heel/toe
+          // bracket may be worth using to honor an exclusion.
+          const requiredContactCost =
+            prefix.requiredContactCost +
+            (edge.CONTACT_COST ?? 0) -
+            (edge.BRACKET ?? 0)
+          const veto =
+            (this.moves.swing === "exclude" && edge.ANCHORED_SWING) ||
+            (this.moves.crossed === "exclude" && edge.REVERSED_SIDES)
+          const firstExcludedRow = veto
+            ? Math.min(prefix.firstExcludedRow, row + 1)
+            : prefix.firstExcludedRow
           const old = rowBest.get(child)
           if (old) {
-            // A hold pivot preserves both contacts and still pays the style's
-            // bracket cost. Only the uncrossed search may use it this way.
-            const order =
-              priority === "style"
-                ? 0
-                : contactCost - old.contactCost ||
-                  (priority === "uncrossed" ? reversed - old.reversed : 0) ||
-                  swings - old.swings
+            // When every complete path conflicts, keep the longest playable prefix.
+            let order = this.strictMoves
+              ? requiredContactCost - old.requiredContactCost ||
+                old.firstExcludedRow - firstExcludedRow
+              : 0
+            if (!order && priority !== "style") {
+              order = contactCost - old.contactCost
+              if (!order && priority === "uncrossed")
+                order = reversed - old.reversed
+              if (!order && this.moves.swing === "default")
+                order = swings - old.swings
+            }
             if (order > 0 || (order === 0 && !(cost < old.cost))) continue
           }
           const best = {
@@ -872,6 +1043,8 @@ export class ParityInternals {
             reversed,
             swings,
             contactCost,
+            requiredContactCost,
+            firstExcludedRow,
             path: prefix.path + "*" + child,
           }
           rowBest.set(child, best)
@@ -1279,7 +1452,11 @@ self.onmessage = (e: MessageEvent<ParityInboundMessage>) => {
         return
       }
       try {
-        instance = new ParityInternals(e.data.gameType, e.data.footing)
+        instance = new ParityInternals(
+          e.data.gameType,
+          e.data.footing,
+          e.data.moves
+        )
         postMessage({
           type: "init",
           id: e.data.id,

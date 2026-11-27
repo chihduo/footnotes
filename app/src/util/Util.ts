@@ -241,6 +241,8 @@ export function shouldBlockKeybinds(event: Event) {
   if ((<HTMLElement>event.target).classList.contains("native-edit-context"))
     // code editor
     return true
+  if (event.target instanceof Element && event.target.closest("dialog[open]"))
+    return true
   if (event.target instanceof HTMLTextAreaElement) return true
   if (event.target instanceof HTMLInputElement) return true
   if (event.target instanceof HTMLButtonElement) return true

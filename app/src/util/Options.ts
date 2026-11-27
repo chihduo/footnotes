@@ -1,3 +1,4 @@
+import type { MoveSetting } from "../chart/stats/parity/FootingMoves"
 import { TimingEventType } from "../chart/sm/TimingTypes"
 import { EventHandler } from "./EventHandler"
 import { isWorker } from "./Util"
@@ -63,6 +64,7 @@ export class DefaultOptions {
       // Not "footing": saved values of that older option, from when Natural
       // was the default, would override this default
       footingStyle: "Minimal effort",
+      movePreferences: [] as MoveSetting[],
       showHighlights: true,
       showTech: true,
       showCandles: false,

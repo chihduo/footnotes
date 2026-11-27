@@ -52,7 +52,7 @@ export type FootOverride = "Left" | "Right" | Foot
 // Natural: a foot may step twice in a row when steps are slow, and two feet
 // never stand on one arrow.
 // Alternating: prefers to alternate, crossing over or switching feet to do so.
-// All styles avoid lateral swings around a foot planted on Up or Down.
+// By default, all styles avoid lateral swings around a foot planted on Up or Down.
 export type FootingStyle =
   | "Minimal effort"
   | "Free style"

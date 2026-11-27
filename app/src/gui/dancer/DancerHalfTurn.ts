@@ -338,7 +338,8 @@ export function findChartedHalfTurn(
   front: DancerStepPlan,
   back: DancerStepPlan,
   rate: number,
-  warningCeiling: number
+  warningCeiling: number,
+  allowed?: (bridge: TurnBridge) => boolean
 ) {
   const original = front.fastSteps,
     backward = back.fastSteps
@@ -392,7 +393,7 @@ export function findChartedHalfTurn(
               route.angle,
               rate
             )
-            if (!bridge) continue
+            if (!bridge || (allowed && !allowed(bridge))) continue
             best = { ...bridge, warningRows: warnings }
             warningCeiling = warnings
             if (!warnings) return best

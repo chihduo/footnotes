@@ -22,15 +22,26 @@ const RIGHT_FOOT_PARTS = [Foot.RIGHT_HEEL, Foot.RIGHT_TOE]
 export class ParityCostCalculator {
   private readonly layout: StageLayout
   private readonly footing: FootingStyle
+  private readonly swingSupports: StageLayout["lateralSupports"]
 
   private WEIGHTS: { [key: string]: number }
 
   constructor(
     type: string,
     weights: { [key: string]: number } | undefined = undefined,
-    footing: FootingStyle = "Natural"
+    footing: FootingStyle = "Natural",
+    worldToLocal?: number[]
   ) {
     this.layout = STAGE_LAYOUTS[type]
+    // A user's swing rule names the physical arrows, even after a quarter-turn.
+    this.swingSupports = worldToLocal
+      ? this.layout.lateralSupports.map(({ column, sides }) => ({
+          column: worldToLocal[column],
+          sides: worldToLocal.map(
+            (_, local) => sides[worldToLocal.indexOf(local)]
+          ),
+        }))
+      : this.layout.lateralSupports
     this.footing = footing === "Free style" ? "Minimal effort" : footing
     if (weights != undefined) {
       this.WEIGHTS = { ...weights }
@@ -739,7 +750,7 @@ export class ParityCostCalculator {
   // A support foot can retap the same arrow or keep it through several rows.
   // Use occupied panels so a heel/toe change on a bracket stays on one foot.
   private hasAnchoredSwing(before: ParityState, after: ParityState, row: Row) {
-    for (const { column, sides } of this.layout.lateralSupports) {
+    for (const { column, sides } of this.swingSupports) {
       const support = before.combinedColumns[column]
       const current = after.combinedColumns[column]
       if (!support || !current) continue

@@ -9,9 +9,11 @@ import {
   TechCategory,
   TechErrors,
 } from "./ParityDataTypes"
+import type { MoveConflict, MovePreferences } from "./FootingMoves"
 import { ParityGraphNode } from "./ParityInternals"
 
 export interface ParityComputeData {
+  moveConflict?: MoveConflict
   choreography?: DancerChoreography
   plannedRate?: number
   crossingPlan?: "original" | "uncrossed"
@@ -79,6 +81,7 @@ export interface ParityInboundInitMessage extends ParityBaseMessage {
   type: "init"
   gameType: string
   footing: FootingStyle
+  moves: MovePreferences
 }
 
 export interface ParityOutboundInitMessage extends ParityBaseMessage {

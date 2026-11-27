@@ -1,0 +1,349 @@
+import { useEffect, useMemo, useRef, useState } from "react"
+import { createPortal } from "react-dom"
+import type { App } from "../../../App"
+import type { Chart } from "../../../chart/sm/Chart"
+import {
+  DEFAULT_MOVES,
+  FOOTING_MOVES,
+  MOVE_NAMES,
+  type FootingMove,
+  type MoveChoice,
+} from "../../../chart/stats/parity/FootingMoves"
+import {
+  allowMovesForSong,
+  clearSongExceptions,
+  effectiveMovePreferences,
+  savedMovePreferences,
+  saveMovePreferences,
+} from "../../../util/FootingPreferences"
+import { useOption } from "../../../util/Hooks"
+import { EventHandler } from "../../../util/EventHandler"
+import { firstChangedFootingBeat } from "../../dancer/FootingComparison"
+
+const moveDescriptions = {
+  swing:
+    "Keep one foot on Up or Down while the other moves between Left and Right.",
+  crossed:
+    "Face the screen with your left foot on Right and your right foot on Left.",
+}
+const styleHints = {
+  swing:
+    "The bot avoids this swing when possible. A hold or an assigned foot can require it.",
+  crossed: "The bot looks for an uncrossed route that adds no fast steps.",
+}
+
+const panels = [
+  ["Up", "↑"],
+  ["Left", "←"],
+  ["Right", "→"],
+  ["Down", "↓"],
+] as const
+type PadFeet = Partial<Record<(typeof panels)[number][0], "L" | "R">>
+
+function Pad({
+  feet,
+  caption,
+  description,
+}: {
+  feet: PadFeet
+  caption: string
+  description: string
+}) {
+  return (
+    <figure>
+      <div className="move-pad" role="img" aria-label={description}>
+        {panels.map(([panel, arrow]) => (
+          <span aria-hidden="true" key={panel} data-foot={feet[panel]}>
+            {feet[panel] ?? arrow}
+          </span>
+        ))}
+      </div>
+      <figcaption>{caption}</figcaption>
+    </figure>
+  )
+}
+
+function PadExample({ move }: { move: FootingMove }) {
+  return (
+    <details className="move-example" open={move === "swing"}>
+      <summary>Pad example</summary>
+      <div className="move-pads">
+        {move === "swing" ? (
+          <>
+            <Pad
+              feet={{ Down: "L", Right: "R" }}
+              caption="Start"
+              description="Left foot on Down, right foot on Right."
+            />
+            <span aria-hidden="true">→</span>
+            <Pad
+              feet={{ Down: "L", Left: "R" }}
+              caption="Next step"
+              description="Left foot stays on Down, right foot steps on Left."
+            />
+          </>
+        ) : (
+          <Pad
+            feet={{ Left: "R", Right: "L" }}
+            caption="Facing the screen"
+            description="Right foot on Left, left foot on Right, facing the screen."
+          />
+        )}
+        <div className="move-pad-key">
+          <span>
+            <b data-foot="L">L</b> Left foot
+          </span>
+          <span>
+            <b data-foot="R">R</b> Right foot
+          </span>
+        </div>
+      </div>
+    </details>
+  )
+}
+
+function snapshot(app: App, chart: Chart, rate: number) {
+  const data = chart.stats.parity
+  if (!data || data.plannedRate !== rate) return
+  const motion = app.chartManager.getDancerMotion(chart)
+  return motion ? { data, motion } : undefined
+}
+
+export function MovePreferencesDialog({
+  app,
+  chart,
+  style,
+  applicable,
+  onClose,
+}: {
+  app: App
+  chart: Chart
+  style: string
+  applicable: boolean
+  onClose: () => void
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const rate = useOption<number>("audio.rate")
+  const saved = savedMovePreferences()
+  const effective = effectiveMovePreferences(chart.sm)
+  const [draft, setDraft] = useState(saved)
+  const [comparison, setComparison] = useState<{
+    before: ReturnType<typeof snapshot>
+    rate: number
+    style: string
+  }>()
+  const [failed, setFailed] = useState(false)
+  const data = chart.stats.parity
+  const conflict = data?.moveConflict
+  const dirty = FOOTING_MOVES.some(move => saved[move] !== draft[move])
+  const exceptions = FOOTING_MOVES.filter(
+    move => saved[move] !== effective[move]
+  )
+  useEffect(() => {
+    const el = ref.current!
+    el.showModal()
+    return () => el.close()
+  }, [])
+  useEffect(() => {
+    const error = (which: Chart) => {
+      if (which === chart) setFailed(true)
+    }
+    const reset = () => {
+      setComparison(undefined)
+      setFailed(false)
+    }
+    EventHandler.on("footingCalculationFailed", error)
+    EventHandler.on("chartModified", reset)
+    return () => {
+      EventHandler.off("footingCalculationFailed", error)
+      EventHandler.off("chartModified", reset)
+    }
+  }, [chart])
+  const after = useMemo(
+    () => snapshot(app, chart, rate),
+    [app, chart, data?.states, rate]
+  )
+  const compared =
+    comparison?.rate === rate && comparison.style === style
+      ? comparison
+      : undefined
+  const before = compared?.before
+  const changedBeat = useMemo(
+    () =>
+      before && after
+        ? firstChangedFootingBeat(
+            before.data,
+            before.motion,
+            after.data,
+            after.motion
+          )
+        : undefined,
+    [before, after]
+  )
+  function begin() {
+    setComparison({ before: after, rate, style })
+    setFailed(false)
+  }
+  function seek(beat: number) {
+    app.chartManager.beat = beat
+    onClose()
+  }
+  return createPortal(
+    <dialog
+      className="move-dialog"
+      ref={ref}
+      aria-labelledby="move-prefs-title"
+      onCancel={e => {
+        e.preventDefault()
+        onClose()
+      }}
+      onClick={e => {
+        if (e.target === ref.current) {
+          const b = ref.current.getBoundingClientRect()
+          if (
+            e.clientX < b.left ||
+            e.clientX > b.right ||
+            e.clientY < b.top ||
+            e.clientY > b.bottom
+          )
+            onClose()
+        }
+      }}
+      onKeyDown={e => e.stopPropagation()}
+    >
+      <header>
+        <div>
+          <h2 id="move-prefs-title">Move preferences</h2>
+          <p>{style} · Across songs on this device</p>
+        </div>
+        <button
+          type="button"
+          className="move-close"
+          onClick={onClose}
+          aria-label="Close move preferences"
+        >
+          ×
+        </button>
+      </header>
+      {!applicable && (
+        <p>
+          These moves apply to four-panel dance singles and doubles. You can
+          save choices for those charts here.
+        </p>
+      )}
+      {FOOTING_MOVES.map(move => (
+        <section className="move-row" key={move}>
+          <div className="move-choice">
+            <div>
+              <label htmlFor={"move-" + move}>{MOVE_NAMES[move]}</label>
+              <p>{moveDescriptions[move]}</p>
+            </div>
+            <select
+              id={"move-" + move}
+              value={draft[move]}
+              aria-describedby={"move-hint-" + move}
+              onChange={e =>
+                setDraft({ ...draft, [move]: e.target.value as MoveChoice })
+              }
+            >
+              <option value="default">Style default</option>
+              <option value="allow">Allow</option>
+              <option value="exclude">Exclude</option>
+            </select>
+          </div>
+          <p className="move-hint" id={"move-hint-" + move}>
+            {draft[move] === "default"
+              ? styleHints[move]
+              : draft[move] === "allow"
+                ? "The bot may use this move when it helps the selected style."
+                : "Flag the affected beat if the chart requires this move."}
+          </p>
+          {exceptions.includes(move) && (
+            <p className="move-hint">Allowed for this song.</p>
+          )}
+          <PadExample move={move} />
+        </section>
+      ))}
+      <div className="move-outcome" aria-live="polite">
+        {applicable && conflict && (
+          <div className="move-conflict">
+            <strong>
+              Footing conflict at beat {+conflict.beat.toFixed(3)}
+            </strong>
+            <p>
+              Your preferences exclude{" "}
+              {conflict.moves.map(m => MOVE_NAMES[m]).join(" and ")} here. Foot
+              assignments stop before this beat.
+            </p>
+            <div className="move-actions">
+              <button type="button" onClick={() => seek(conflict.beat)}>
+                Show affected beat
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  begin()
+                  allowMovesForSong(chart.sm, conflict.moves)
+                }}
+              >
+                Allow for this song
+              </button>
+            </div>
+          </div>
+        )}
+        {compared &&
+          applicable &&
+          (after ? (
+            !conflict && (
+              <div className="move-result">
+                <strong>
+                  Fast steps at {Math.round(rate * 100)}% playback
+                </strong>
+                <span>
+                  {before && !before.data.moveConflict
+                    ? `${before.motion.fastSteps.length} → `
+                    : ""}
+                  {after.motion.fastSteps.length}
+                </span>
+                {changedBeat !== undefined ? (
+                  <button type="button" onClick={() => seek(changedBeat)}>
+                    Show first changed beat ({+changedBeat.toFixed(3)})
+                  </button>
+                ) : (
+                  before && <p>Same footing throughout this chart.</p>
+                )}
+              </div>
+            )
+          ) : (
+            <p>
+              {failed
+                ? "Footing could not be calculated for this chart."
+                : "Recalculating footing…"}
+            </p>
+          ))}
+      </div>
+      <footer>
+        <button
+          type="button"
+          disabled={FOOTING_MOVES.every(m => draft[m] === "default")}
+          onClick={() => setDraft({ ...DEFAULT_MOVES })}
+        >
+          Restore defaults
+        </button>
+        <button
+          type="button"
+          className="move-apply confirm"
+          disabled={!dirty && !exceptions.length}
+          onClick={() => {
+            begin()
+            if (dirty) saveMovePreferences(chart.sm, draft)
+            else clearSongExceptions(chart.sm)
+          }}
+        >
+          {!dirty && exceptions.length ? "Use saved preferences" : "Apply"}
+        </button>
+      </footer>
+    </dialog>,
+    document.body
+  )
+}

@@ -1,14 +1,12 @@
 import { App } from "../../../App"
 import { EditMode } from "../../../chart/ChartManager"
-import { FOOTING_STYLES } from "../../../chart/stats/parity/ParityDataTypes"
 import { Flags } from "../../../util/Flags"
 import { useOption } from "../../../util/Hooks"
 import { Keybinds } from "../../../util/Keybinds"
-import { Options } from "../../../util/Options"
 import { PracticeLoop } from "../../../util/PracticeLoop"
 import { PracticeMode } from "../../../util/PracticeMode"
 import { ReactIcon } from "../../Icons"
-import { DropdownInput } from "../../inputs/DropdownInput"
+import { FootingControl } from "./FootingControl"
 import { PracticeChartButton } from "./PracticeChartButton"
 import { TimeCounters } from "./TimeCounters"
 
@@ -19,7 +17,6 @@ export function PlaybackBar(props: {
 }) {
   const practice = useOption<boolean>("practice.enabled")
   const loopSong = useOption<boolean>("practice.loopSong")
-  const footing = useOption<string>("chart.parity.footingStyle")
   return (
     <div className="playback-bar">
       <button
@@ -153,17 +150,7 @@ export function PlaybackBar(props: {
             Songs
           </a>
           {Flags.openWindows && <PracticeChartButton app={props.app} />}
-          <div
-            className="playback-counter practice-footing"
-            ref={Keybinds.createReactKeybindTooltip`How the bot chooses your feet`}
-          >
-            <DropdownInput
-              value={footing}
-              values={FOOTING_STYLES}
-              onChange={value => (Options.chart.parity.footingStyle = value)}
-            />
-            <div className="playback-counter-label">Footing</div>
-          </div>
+          <FootingControl app={props.app} />
           <button
             tabIndex={-1}
             className="practice-button"
