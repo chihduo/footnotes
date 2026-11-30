@@ -333,43 +333,23 @@ export function fitsBodyFrame(
   return true
 }
 
-export function findChartedHalfTurn(
+export function visitChartedHalfTurns(
   rows: TurnRow[],
   front: DancerStepPlan,
   back: DancerStepPlan,
   rate: number,
-  warningCeiling: number,
-  allowed?: (bridge: TurnBridge) => boolean
+  competitive: (start: number, end: number) => boolean,
+  visit: (bridge: TurnBridge) => void
 ) {
-  const original = front.fastSteps,
-    backward = back.fastSteps
-  let best: (TurnBridge & { warningRows: number }) | undefined
-  let prefixWarnings = 0,
-    suffixIndex = 0
   for (const [i, first] of rows.entries()) {
-    while (
-      prefixWarnings < original.length &&
-      original[prefixWarnings].beat <= first.beat
-    )
-      prefixWarnings++
-    if (prefixWarnings >= warningCeiling) break
     if (!first.tapsOnly || !(first.mask & 9)) continue
     const start = front.sample(first.second)
     if (!plantedOnSides(start)) continue
-    while (
-      suffixIndex < backward.length &&
-      backward[suffixIndex].beat <= first.beat
-    )
-      suffixIndex++
     for (const route of lanesByDirection) {
-      let paths: TurnStep[][] = [[]],
-        after = suffixIndex
+      let paths: TurnStep[][] = [[]]
       for (let j = i + 1; paths.length && j < rows.length && j <= i + 12; j++) {
         const row = rows[j]
         if (!row.tapsOnly || row.second <= rows[j - 1].second) break
-        while (after < backward.length && backward[after].beat <= row.beat)
-          after++
-        const warnings = prefixWarnings + backward.length - after
         const pending: TurnStep[][] = []
         for (const path of paths) {
           for (const step of nextSteps(
@@ -382,7 +362,7 @@ export function findChartedHalfTurn(
               pending.push(steps)
               continue
             }
-            if (warnings >= warningCeiling) continue
+            if (!competitive(first.second, row.second)) continue
             const end = back.sample(row.second)
             if (!plantedOnSides(end)) continue
             const bridge = bridgeTurn(
@@ -393,15 +373,11 @@ export function findChartedHalfTurn(
               route.angle,
               rate
             )
-            if (!bridge || (allowed && !allowed(bridge))) continue
-            best = { ...bridge, warningRows: warnings }
-            warningCeiling = warnings
-            if (!warnings) return best
+            if (bridge) visit(bridge)
           }
         }
         paths = pending
       }
     }
   }
-  return best
 }

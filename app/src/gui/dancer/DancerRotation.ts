@@ -12,7 +12,7 @@ import {
   type DancerTiming,
 } from "./DancerFootwork"
 import {
-  findChartedHalfTurn,
+  visitChartedHalfTurns,
   turnRows,
   fitsBodyFrame,
   type TurnBridge,
@@ -201,7 +201,7 @@ function assemble(
   for (const s of plan.stances)
     if (s.second > turn.end) stances.push({ ...s, yaw: s.yaw + turn.angle })
   const choreography: DancerChoreography = { rate, tracks, stances, turn }
-  return { actions, choreography }
+  return { actions, choreography, columns }
 }
 
 function relativeTiming(timing: DancerTiming, columns: number[]): DancerTiming {
@@ -214,117 +214,134 @@ function relativeTiming(timing: DancerTiming, columns: number[]): DancerTiming {
   return { rate: timing.rate, holds }
 }
 
-// One timed change of heading per chart. The fixed-facing solver retains its
-// footing style and overrides in each body frame. Compare distinct fast rows
-// at the actual playback rate and keep the original solution on ties.
-export function selectDanceRotation(
+interface FramePlan {
+  data: ParityComputeData
+  motion: DancerStepPlan
+  prefix: number[]
+  suffix: number[]
+}
+
+function framePlan(data: ParityComputeData, timing: DancerTiming): FramePlan {
+  const motion = new DancerStepPlan(data, layout, timing)
+  // A handoff can land after its chart row. A fast beat survives a cut only
+  // if the stance and at least one of its flagged shoe contacts both survive.
+  const contacts = new Map<number, number[]>()
+  for (const track of motion.tracks)
+    for (const hit of track) {
+      if (!hit.overLimit || !Number.isFinite(hit.beat)) continue
+      const times = contacts.get(hit.beat) ?? []
+      times.push(hit.second)
+      contacts.set(hit.beat, times)
+    }
+  const prefix: number[] = [],
+    suffix: number[] = []
+  for (const { beat, second } of motion.fastSteps) {
+    const times = contacts.get(beat)!
+    prefix.push(Math.max(second, Math.min(...times)))
+    suffix.push(Math.min(second, Math.max(...times)))
+  }
+  return {
+    data,
+    motion,
+    prefix: prefix.sort((a, b) => a - b),
+    suffix: suffix.sort((a, b) => a - b),
+  }
+}
+
+function through(times: number[], cut: number) {
+  let lo = 0,
+    hi = times.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (times[mid] <= cut) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
+
+// Compare every supported intro, rest and charted turn on its assembled
+// motion. The bound only skips bridges that already retain too many fast beats.
+export function visitDanceRotations(
   notes: Notedata,
   timing: DancerTiming,
-  original: ParityComputeData,
+  fronts: () => ParityComputeData[],
   solve: (
     notes: Notedata,
     timing: DancerTiming,
     columns: number[]
-  ) => ParityComputeData | null,
-  allowed?: (candidate: ReturnType<typeof assemble>) => boolean,
-  fixedPlanBlocked = false
+  ) => ParityComputeData[],
+  ceiling: () => number,
+  visit: (candidate: ReturnType<typeof assemble>) => void
 ) {
   const { rate } = timing
-  const front = new DancerStepPlan(original, layout, timing)
-  let bestCount = fixedPlanBlocked ? Infinity : front.fastSteps.length
-  if (!bestCount) return
   const rows = turnRows(notes, timing)
   if (!rows.length || rows.some(row => !Number.isFinite(row.second))) return
   const rests = rows.filter(
     r => Number.isFinite(r.busyUntil) && r.second - r.busyUntil >= 0.65 * rate
   )
-  let best: Candidate | undefined
+  let frontPlans: FramePlan[] | undefined
   for (const { angle, columns } of SINGLE_FACINGS) {
-    const quarters = Math.round(Math.abs(angle) / (Math.PI / 2))
-    const turnSeconds = quarters * rate
-    if (
-      !bestCount ||
-      (rows[0].second < turnSeconds && quarters === 1 && !rests.length)
-    )
-      continue
+    const quarters = Math.round(Math.abs(angle) / (Math.PI / 2)),
+      duration = quarters * rate
+    if (rows[0].second < duration && quarters === 1 && !rests.length) continue
+    if (quarters === 2 && rows[0].second < duration && rows.length < 3) continue
+    frontPlans ??= fronts().map(data => framePlan(data, timing))
     const local = notes
       .map(n => ({ ...n, col: columns[n.col] }))
       .sort((a, b) => a.beat - b.beat || a.col - b.col)
-    const timingInFrame = relativeTiming(timing, columns)
-    const relative = solve(local, timingInFrame, columns)
-    if (
-      relative?.rowTimestamps.length !== original.rowTimestamps.length ||
-      relative.rowTimestamps.some(
-        (r, i) =>
-          r.beat !== original.rowTimestamps[i].beat ||
-          r.second !== original.rowTimestamps[i].second
-      )
-    )
-      continue
-    const plan = new DancerStepPlan(relative, layout, timingInFrame)
-    const legal = allowed
-      ? (bridge: TurnBridge) =>
-          allowed(
-            assemble(front, original, { bridge, relative, plan, columns }, rate)
+    const frameTiming = relativeTiming(timing, columns)
+    for (const relative of solve(local, frameTiming, columns)) {
+      const back = framePlan(relative, frameTiming)
+      for (const [index, front] of frontPlans.entries()) {
+        if (relative.rowTimestamps.length !== front.data.rowTimestamps.length)
+          continue
+        const competitive = (start: number, end: number) =>
+          through(front.prefix, start) +
+            back.suffix.length -
+            through(back.suffix, end) <=
+          ceiling()
+        const consider = (bridge: TurnBridge) =>
+          visit(
+            assemble(
+              front.motion,
+              front.data,
+              { bridge, relative, plan: back.motion, columns },
+              rate
+            )
           )
-      : undefined
-    const accept = (bridge: TurnBridge, count: number) => {
-      best = { bridge, relative, plan, columns }
-      bestCount = count
-    }
-    const fast = plan.fastSteps
-    const introEnd = Math.min(plan.firstPreparation, rows[0].second)
-    const introStart = introEnd - turnSeconds
-    if (introStart >= 0 && fast.length < bestCount) {
-      const turn = {
-        start: introStart,
-        end: introEnd,
-        fromYaw: 0,
-        toYaw: angle,
-        angle,
-      }
-      const tracks = turnAtCenter(turn.start, 0, angle, rate)
-      const bridge = { turn, tracks, steps: [] }
-      if (!legal || legal(bridge)) accept(bridge, fast.length)
-    }
-    if (!bestCount) continue
-    if (quarters === 2) {
-      const bridge = findChartedHalfTurn(
-        rows,
-        front,
-        plan,
-        rate,
-        bestCount,
-        legal
-      )
-      if (bridge) accept(bridge, bridge.warningRows)
-    } else {
-      let prefix = 0,
-        suffix = 0
-      for (const rest of rests) {
-        while (
-          prefix < front.fastSteps.length &&
-          front.fastSteps[prefix].second <= rest.busyUntil
-        )
-          prefix++
-        while (suffix < fast.length && fast[suffix].second < rest.second)
-          suffix++
-        const count = prefix + fast.length - suffix
-        if (count >= bestCount) continue
-        const bridge = restTurn(front, plan, rest, angle, columns, rate)
-        if (bridge && (!legal || legal(bridge))) accept(bridge, count)
+        if (index === 0) {
+          const end = Math.min(back.motion.firstPreparation, rows[0].second),
+            start = end - duration
+          if (start >= 0 && competitive(start, end))
+            consider({
+              turn: { start, end, fromYaw: 0, toYaw: angle, angle },
+              tracks: turnAtCenter(start, 0, angle, rate),
+              steps: [],
+            })
+        }
+        if (quarters === 2)
+          visitChartedHalfTurns(
+            rows,
+            front.motion,
+            back.motion,
+            rate,
+            competitive,
+            consider
+          )
+        else
+          for (const rest of rests) {
+            if (!competitive(rest.busyUntil, rest.second)) continue
+            const bridge = restTurn(
+              front.motion,
+              back.motion,
+              rest,
+              angle,
+              columns,
+              rate
+            )
+            if (bridge) consider(bridge)
+          }
       }
     }
   }
-  if (!best) return
-  const selected = assemble(front, original, best, rate)
-  // A hold handoff can place a release between rows. Make the final comparison
-  // on the joined shoe tracks that practice mode will actually display.
-  const joined = new DancerStepPlan(
-    { ...original, choreography: selected.choreography },
-    layout,
-    timing
-  )
-  if (fixedPlanBlocked || joined.fastSteps.length < front.fastSteps.length)
-    return selected
 }

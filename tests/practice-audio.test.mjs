@@ -227,10 +227,13 @@ test("a Free style repeat finishes a late hold and a half-turn before returning 
   await song.loaded
   const [chart] = song.getChartsByGameType("dance-single")
   const timing = getDancerTiming(chart, 1)
-  chart.stats.parity = new ParityInternals(
-    "dance-single",
-    "Free style"
-  ).compute(0, chart.getLastBeat(), chart.getNotedata(), timing)
+  // Require the exchanged side panels so this loop exercises an actual half-turn.
+  for (const n of chart.getNotedata().filter(n => n.beat === 5))
+    n.parity = { override: n.col === 0 ? "Right" : "Left" }
+  chart.stats.parity = new ParityInternals("dance-single", "Free style", {
+    swing: "default",
+    crossed: "exclude",
+  }).compute(0, chart.getLastBeat(), chart.getNotedata(), timing)
   const musicEnd = chart.getSecondsFromBeat(9.75)
   const motion = new DancerMotion(
     chart,

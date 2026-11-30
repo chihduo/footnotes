@@ -28,8 +28,9 @@ const moveDescriptions = {
 }
 const styleHints = {
   swing:
-    "The bot avoids this swing when possible. A hold or an assigned foot can require it.",
-  crossed: "The bot looks for an uncrossed route that adds no fast steps.",
+    "When plans have the same number of fast steps, the bot prefers fewer side-to-side swings.",
+  crossed:
+    "When plans have the same number of fast steps, the bot prefers fewer crossed stances.",
 }
 
 const panels = [
@@ -255,7 +256,7 @@ export function MovePreferencesDialog({
             {draft[move] === "default"
               ? styleHints[move]
               : draft[move] === "allow"
-                ? "The bot may use this move when it helps the selected style."
+                ? "The bot may use this move to reduce fast steps or when the selected style prefers it."
                 : "Flag the affected beat if the chart requires this move."}
           </p>
           {exceptions.includes(move) && (

@@ -16,9 +16,14 @@ const { ParityInternals } = await vite.ssrLoadModule(
 )
 const { Foot, FOOTING_STYLES, DEFAULT_FOOTING_STYLE, TechCategory } =
   await vite.ssrLoadModule("/app/src/chart/stats/parity/ParityDataTypes.ts")
-const { getDancerTiming, FOOT_SPEED_LIMIT, FOOT_TURN_LIMIT, turnBetween } =
-  await vite.ssrLoadModule("/app/src/gui/dancer/DancerFootwork.ts")
-const { DancerMotion, BODY_TURN_LIMIT, HIP_SPEED_LIMIT } =
+const {
+  getDancerTiming,
+  FOOT_SPEED_LIMIT,
+  FOOT_TURN_LIMIT,
+  turnBetween,
+  panelLandings,
+} = await vite.ssrLoadModule("/app/src/gui/dancer/DancerFootwork.ts")
+const { DancerMotion, DancerStepPlan, BODY_TURN_LIMIT, HIP_SPEED_LIMIT } =
   await vite.ssrLoadModule("/app/src/gui/dancer/DancerMotion.ts")
 const { STAGE_LAYOUTS } = await vite.ssrLoadModule(
   "/app/src/chart/stats/parity/StageLayouts.ts"
@@ -327,7 +332,7 @@ test("uncrosses a side jump with a grounded hold pivot and no new fast steps", (
     )
     for (const [rate, pivotBeat, side, heel, toe] of [
       [1, 5.5, "left", 0, 2],
-      [1.25, 6.25, "right", 3, 2],
+      [1.25, 7, "right", 1, 3],
       [1, 5.5, "left", 0, 2],
     ]) {
       const { parity, motion } = playSequence(engine, notes, rate)
@@ -344,26 +349,22 @@ test("uncrosses a side jump with a grounded hold pivot and no new fast steps", (
         assert.ok(foot.holding && foot.contact && foot.lift === 0)
       }
       const original = playSequence(engine, notes, rate, false).motion
-      for (const fast of motion.fastSteps) {
-        assert.ok(
-          original.fastSteps.some(
-            s => s.beat === fast.beat && s.label === fast.label
-          )
-        )
-      }
+      assert.ok(motion.fastSteps.length <= original.fastSteps.length)
       if (rate === 1) assert.deepEqual(motion.fastSteps, [])
     }
   }
 })
 
-test("retains the original footing when the alternative adds a fast step", () => {
+test("accepts a different footing when it removes fast beats in a hold sequence", () => {
   const engine = new ParityInternals("dance-single", "Minimal effort")
   const notes = holdSequence().slice(0, -1)
   const original = playSequence(engine, notes, 1.25, false)
   const checked = playSequence(engine, notes, 1.25)
-  assert.equal(checked.parity.crossingPlan, "original")
-  assert.deepEqual(checked.parity.parityLabels, original.parity.parityLabels)
-  assert.deepEqual(checked.motion.fastSteps, original.motion.fastSteps)
+  assert.equal(original.motion.fastSteps.length, 4)
+  assert.deepEqual(
+    checked.motion.fastSteps.map(s => s.beat),
+    [7.75, 8.25]
+  )
 })
 
 test("a side-panel jump with explicit foot assignments keeps those assignments", () => {
@@ -432,7 +433,7 @@ function playRotation(
 // Six chart rows take the feet from the side panels, around opposite ends
 // of the pad, and back onto the same panels with the feet exchanged.
 function halfTurnNotes(mirror = false) {
-  return [
+  const opening = [
     [0, 2],
     [0.5, 2],
     [0.5, 3],
@@ -446,11 +447,28 @@ function halfTurnNotes(mirror = false) {
     [4, 3],
     [5, 0],
     [5, 3],
-  ]
-    .map(([beat, col]) => ({
-      ...note(beat, mirror ? [3, 1, 2, 0][col] : col),
-      second: beat * 0.43,
-    }))
+  ].map(([beat, col]) => ({
+    ...note(beat, col, beat === 5 ? (col === 0 ? right : left) : undefined),
+    second: beat * 0.43,
+  }))
+  const ending = [[2, left], [2], [0], [1, right], [1, left], [0, right]].map(
+    ([col, foot], i) => ({
+      ...note(5.5 + i * 0.25, col, foot),
+      second: 5 * 0.43 + (i + 1) * 0.1,
+    })
+  )
+  return [...opening, ...ending]
+    .map(n =>
+      !mirror
+        ? n
+        : {
+            ...n,
+            col: [3, 1, 2, 0][n.col],
+            parity: n.parity
+              ? { override: n.parity.override === left ? right : left }
+              : undefined,
+          }
+    )
     .sort((a, b) => a.beat - b.beat || a.col - b.col)
 }
 
@@ -482,15 +500,22 @@ test("unset and legacy move settings follow all four style defaults", () => {
   }
 })
 
-test("allowing a side swing can reduce fast steps without forcing the move", () => {
-  const beatLength = 0.12
-  const notes = [2, 1, 1, 1, 1, 0, 1, 3, 0, 2].map((col, beat) =>
-    note(beat, col)
-  )
-  const baseline = playRotation(moveEngine({}), notes, { beatLength })
-  const allowed = playRotation(moveEngine({ swing: "allow" }), notes, {
-    beatLength,
-  })
+test("allowing a side swing can reduce effort when the fast-step counts tie", () => {
+  const beatLength = 0.375
+  const notes = [
+    [0, 0],
+    [0.75, 1],
+    [1.5, 2],
+    [2.25, 1],
+    [2.75, 0],
+    [3.25, 3],
+    [4, 2],
+    [4.75, 0],
+  ].map(([beat, col]) => ({ ...note(beat, col), second: beat * beatLength }))
+  const ordinary = moveEngine({}),
+    free = moveEngine({ swing: "allow" })
+  const baseline = playRotation(ordinary, notes, { beatLength })
+  const allowed = playRotation(free, notes, { beatLength })
   const excluded = playRotation(moveEngine({ swing: "exclude" }), notes, {
     beatLength,
   })
@@ -503,8 +528,9 @@ test("allowing a side swing can reduce fast steps without forcing the move", () 
   assert.ok(swings(allowed.parity) > 0)
   assert.equal(swings(excluded.parity), 0)
   assert.equal(excluded.parity.moveConflict, undefined)
-  assert.equal(baseline.motion.fastSteps.length, 2)
-  assert.equal(allowed.motion.fastSteps.length, 1)
+  assert.equal(baseline.motion.fastSteps.length, 0)
+  assert.equal(allowed.motion.fastSteps.length, 0)
+  assert.ok(free.bestPathCost < ordinary.bestPathCost)
   assert.equal(
     firstChangedFootingBeat(
       baseline.parity,
@@ -512,7 +538,7 @@ test("allowing a side swing can reduce fast steps without forcing the move", () 
       allowed.parity,
       allowed.motion
     ),
-    0
+    4
   )
   assert.equal(
     firstChangedFootingBeat(
@@ -528,6 +554,151 @@ test("allowing a side swing can reduce fast steps without forcing the move", () 
     moveEngine({ swing: "allow" }).compute(0, 1, easy),
     moveEngine({}).compute(0, 1, easy)
   )
+})
+
+test("a relaxed move preference keeps a zero-warning route through the Hard chart's side jumps", () => {
+  const notes = [
+    [0, 3],
+    [0.5, 0],
+    [0.5, 3],
+    [1.5, 0],
+    [1.5, 1],
+    [2.5, 1],
+    [3, 3],
+    [3.75, 0],
+  ].map(([beat, col]) => ({ ...note(beat, col), second: beat * 0.375 }))
+  for (const style of FOOTING_STYLES)
+    for (const swing of ["default", "allow", "exclude"])
+      for (const crossed of ["default", "allow", "exclude"]) {
+        const { parity, motion } = playRotation(
+          moveEngine({ swing, crossed }, style),
+          notes,
+          { beatLength: 0.375 }
+        )
+        assert.equal(parity.parityLabels.size, notes.length)
+        assert.deepEqual(
+          motion.fastSteps,
+          [],
+          [style, swing, crossed].join(" / ")
+        )
+      }
+})
+
+test("a default preference permits a swing when it removes a fast beat", () => {
+  const notes = [
+    [3],
+    [1],
+    [2, right],
+    [3, right],
+    [0, right],
+    [0, left],
+    [1],
+  ].map(([col, foot], beat) => ({
+    ...note(beat, col, foot),
+    second: beat * 0.18,
+  }))
+  for (const [swing, expected] of [
+    ["default", [4, 5]],
+    ["allow", [4, 5]],
+    ["exclude", [2, 4, 5]],
+  ]) {
+    const { parity, motion } = playRotation(moveEngine({ swing }), notes)
+    assert.equal(parity.moveConflict, undefined)
+    assert.deepEqual(
+      motion.fastSteps.map(s => s.beat),
+      expected
+    )
+  }
+})
+
+test("every style matches an exhaustive count across foot assignments and panel landings", () => {
+  // Four distinct taps have no holds, retaps, footswitches or turns. Enumerate
+  // every playable assignment and landing directly through the motion renderer.
+  const columns = [3, 1, 0, 2],
+    times = [0, 0.14, 0.24, 0.33]
+  const layout = STAGE_LAYOUTS["dance-single"],
+    n = panelLandings.length
+  for (const rate of [0.65, 1.5]) {
+    const timing = { rate, holds: new Map() }
+    const minimum = new Map()
+    for (const middle1 of [left, right])
+      for (const middle2 of [left, right]) {
+        const feet = [left, middle1, middle2, left]
+        const notes = columns.map((col, i) => ({
+          ...note(i, col, feet[i]),
+          second: times[i],
+        }))
+        const parity = moveEngine({ swing: "allow", crossed: "allow" }).compute(
+          0,
+          3,
+          notes
+        )
+        const rows = parity.states.slice(1, -1)
+        const swing = [1, 2].some(anchor => swingCount(rows, anchor, 0, 3))
+        const crossed = rows.some(s => s.leftHeel === 3 && s.rightHeel === 0)
+        let fewest = Infinity
+        for (let offsets = 0; offsets < n ** 4; offsets++) {
+          let digits = offsets
+          const landings = feet.map(foot => {
+            const offset = digits % n
+            digits = Math.floor(digits / n)
+            return foot === left ? offset * n : offset
+          })
+          const count = new DancerStepPlan(
+            { ...parity, plannedRate: rate, landings },
+            layout,
+            timing
+          ).fastSteps.length
+          fewest = Math.min(fewest, count)
+        }
+        for (const forbidSwing of [false, true])
+          for (const forbidCross of [false, true]) {
+            if ((forbidSwing && swing) || (forbidCross && crossed)) continue
+            const key = Number(forbidSwing) * 2 + Number(forbidCross)
+            minimum.set(key, Math.min(minimum.get(key) ?? Infinity, fewest))
+          }
+      }
+    const notes = columns.map((col, i) => ({
+      ...note(i, col, i === 0 || i === 3 ? left : undefined),
+      second: times[i],
+    }))
+    for (const style of FOOTING_STYLES)
+      for (const swing of ["default", "allow", "exclude"])
+        for (const crossed of ["default", "allow", "exclude"]) {
+          const { motion, parity } = playRotation(
+            moveEngine({ swing, crossed }, style),
+            notes,
+            { rate }
+          )
+          assert.equal(parity.parityLabels.size, notes.length)
+          assert.equal(
+            motion.fastSteps.length,
+            minimum.get(
+              Number(swing === "exclude") * 2 + Number(crossed === "exclude")
+            ),
+            [style, swing, crossed, rate].join(" / ")
+          )
+        }
+  }
+})
+
+test("both feet exceeding the limit on a forced jump count as one fast beat", () => {
+  const notes = [
+    note(0, 0, left),
+    note(0, 3, right),
+    note(1, 1, left),
+    note(1, 2, right),
+  ].map(n => ({ ...n, second: n.beat * 0.04 }))
+  for (const style of FOOTING_STYLES) {
+    const { motion } = playRotation(moveEngine({}, style), notes)
+    assert.deepEqual(
+      motion.fastSteps.map(s => s.beat),
+      [1]
+    )
+    assert.ok(
+      motion.tracks.every(track => track.some(c => c.beat === 1 && c.overLimit))
+    )
+  }
 })
 
 test("a forced swing stops published assignments before the conflict and an edit can remove it", () => {
@@ -589,9 +760,20 @@ test("a forced swing stops published assignments before the conflict and an edit
 })
 
 test("a screen-facing cross can be excluded even when its alternative adds a fast step", () => {
-  const notes = holdSequence().slice(0, -1)
-  const allowed = playSequence(moveEngine({ crossed: "allow" }), notes, 1.25)
-  const excluded = playSequence(moveEngine({ crossed: "exclude" }), notes, 1.25)
+  const notes = [
+    [1, left],
+    [3, right],
+    [1, left],
+    [3, left],
+    [2, right],
+    [0],
+    [0],
+  ].map(([col, foot], beat) => ({
+    ...note(beat, col, foot),
+    second: beat * 0.13,
+  }))
+  const allowed = playRotation(moveEngine({ crossed: "allow" }), notes)
+  const excluded = playRotation(moveEngine({ crossed: "exclude" }), notes)
   const reversed = s =>
     s.combinedColumns[0] === right && s.combinedColumns[3] === left
   assert.ok(allowed.parity.states.some(reversed))
@@ -626,7 +808,7 @@ test("excluding a screen-facing cross still permits either charted half-turn and
     )
     assert.equal(parity.moveConflict, undefined)
     assert.equal(Math.abs(motion.turn.angle), Math.PI)
-    const last = motion.sample(notes.at(-1).second)
+    const last = motion.sample(5 * 0.43)
     assert.deepEqual([last.left.heel, last.right.heel], [3, 0])
   }
   const notes = [note(0, 0, right), note(0, 3, left)].map(n => ({
@@ -767,10 +949,13 @@ test("a charted half-turn removes a fast row in either direction and lands the l
     const fixed = playRotation(engine, notes, { fixed: true }).motion
     assert.deepEqual(
       fixed.fastSteps.map(s => s.beat),
-      [4]
+      [5.5, 6.25, 6.5, 6.75]
     )
     const { parity, motion } = playRotation(engine, notes)
-    assert.deepEqual(motion.fastSteps, [])
+    assert.deepEqual(
+      motion.fastSteps.map(s => s.beat),
+      [5.5, 6.25, 6.5]
+    )
     assert.equal(motion.turn.angle, mirror ? Math.PI : -Math.PI)
     checkTurnMotion(motion, 1)
 
@@ -782,7 +967,11 @@ test("a charted half-turn removes a fast row in either direction and lands the l
     const landing = motion.sample(5 * 0.43)
     assert.deepEqual([landing.left.heel, landing.right.heel], [3, 0])
     assert.equal(landing.yaw, motion.turn.angle)
-    assert.ok(!parity.techRows.at(-1)?.has(TechCategory.Crossovers))
+    assert.ok(
+      !parity.techRows[parity.rowTimestamps.findIndex(r => r.beat === 5)]?.has(
+        TechCategory.Crossovers
+      )
+    )
     assert.deepEqual(
       engine.bestPath.slice(1, -1),
       parity.states.slice(1, -1).map(s => s.toKey())
@@ -899,15 +1088,23 @@ test("an intro half-turn starts facing the screen and preserves physical foot ov
 })
 
 test("a rest permits a quarter-turn between planted shoes and keeps the chart landings", () => {
-  const times = [0, 0.2, 2.7, 3.64, 3.83, 3.92, 4.01, 4.11]
-  const notes = [0, 3, 3, 1, 2, 0, 1, 2].map((col, beat) => ({
-    ...note(beat, col),
+  const times = [0, 0.25, 2.8, 3.6, 3.77, 3.94, 4.11]
+  const notes = [
+    [0, left],
+    [2, right],
+    [2, left],
+    [0, left],
+    [2, right],
+    [2, left],
+    [0, right],
+  ].map(([col, foot], beat) => ({
+    ...note(beat, col, foot),
     second: times[beat],
   }))
   const engine = rotationEngine()
   const { motion } = playRotation(engine, notes)
   assert.equal(motion.turn.angle, Math.PI / 2)
-  assert.ok(motion.turn.start > 0.2 && motion.turn.end < 2.7)
+  assert.ok(motion.turn.start > 0.25 && motion.turn.end < 2.8)
   checkTurnMotion(motion, 1)
   for (const side of ["left", "right"])
     assert.equal(
@@ -925,11 +1122,13 @@ test("a quarter-turn in a short intro leaves time for the first charted step", (
     [1.1, false],
     [1.4, true],
   ]) {
-    const beatLength = 0.185
-    const notes = [1, 2, 3, 1].map((col, beat) => ({
-      ...note(beat, col),
-      second: lead + beat * beatLength,
-    }))
+    const beatLength = 0.12
+    const notes = [[0], [0, right], [0], [2], [0], [1], [3, left]].map(
+      ([col, foot], beat) => ({
+        ...note(beat, col, foot),
+        second: lead + beat * beatLength,
+      })
+    )
     const { motion, parity } = playRotation(rotationEngine(), notes, {
       lead,
       beatLength,
@@ -944,8 +1143,8 @@ test("a quarter-turn in a short intro leaves time for the first charted step", (
         assert.ok(first.start >= motion.turn.end)
       }
       const firstSide =
-        parity.parityLabels.get("0.000-1") === left ? "left" : "right"
-      assert.equal(motion.sample(lead)[firstSide].heel, 1)
+        parity.parityLabels.get("0.000-0") === left ? "left" : "right"
+      assert.equal(motion.sample(lead)[firstSide].heel, 0)
     }
   }
 })

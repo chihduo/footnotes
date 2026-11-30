@@ -16,6 +16,8 @@ export interface ParityComputeData {
   moveConflict?: MoveConflict
   choreography?: DancerChoreography
   plannedRate?: number
+  // Per-row landing choices from the timed search, indexed by physical foot.
+  landings?: number[]
   crossingPlan?: "original" | "uncrossed"
   parityLabels: Map<string, Foot>
   states: ParityState[]

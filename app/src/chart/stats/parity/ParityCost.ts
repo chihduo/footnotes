@@ -163,15 +163,15 @@ export class ParityCostCalculator {
       }
       if (this.hasAnchoredSwing(initialState, resultState, row))
         costs["ANCHORED_SWING"] = 1
-      const contactCost =
-        costs["MINE"] +
-        costs["BRACKET"] +
-        costs["TWISTED_FOOT"] +
-        costs["SHARED_ARROW"] +
-        this.holdTransfers(initialState, resultState, row) *
-          this.WEIGHTS.HOLDSWITCH
-      if (contactCost) costs["CONTACT_COST"] = contactCost
     }
+    const contactCost =
+      costs["MINE"] +
+      costs["BRACKET"] +
+      costs["TWISTED_FOOT"] +
+      costs["SHARED_ARROW"] +
+      this.holdTransfers(initialState, resultState, row) *
+        this.WEIGHTS.HOLDSWITCH
+    if (contactCost) costs["CONTACT_COST"] = contactCost
     return costs
   }
 
@@ -440,25 +440,18 @@ export class ParityCostCalculator {
   // Does this placement result in one of the feet being twisted around?
   // This should probably be getting filtered out as an invalid positioning before we
   // even get here, but :shrug:
-  calcTwistedFoot(data: PlacementData) {
-    // old check, ideally we never do a xobr with the toes facing backward
-    // const crossedOver = data.rightPos.x < data.leftPos.x
-    const rightBackwards =
-      data.resultState.rightHeel != -1 && data.resultState.rightToe != -1
-        ? this.layout.layout[data.resultState.rightToe].y <
-          this.layout.layout[data.resultState.rightHeel].y
-        : false
-
-    const leftBackwards =
-      data.resultState.leftHeel != -1 && data.resultState.leftToe != -1
-        ? this.layout.layout[data.resultState.leftToe].y <
-          this.layout.layout[data.resultState.leftHeel].y
-        : false
-
-    if (rightBackwards || leftBackwards) {
-      return this.WEIGHTS.TWISTED_FOOT
-    }
-    return 0
+  calcTwistedFoot(
+    { resultState }: Pick<PlacementData, "resultState">,
+    worldToLocal?: number[]
+  ) {
+    const height = (col: number) =>
+      this.layout.layout[worldToLocal?.[col] ?? col].y
+    const backwards = (heel: number, toe: number) =>
+      heel >= 0 && toe >= 0 && height(toe) < height(heel)
+    return backwards(resultState.leftHeel, resultState.leftToe) ||
+      backwards(resultState.rightHeel, resultState.rightToe)
+      ? this.WEIGHTS.TWISTED_FOOT
+      : 0
   }
 
   calcFacingCost(data: PlacementData) {

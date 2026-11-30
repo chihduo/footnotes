@@ -5,6 +5,7 @@ import {
   NATURAL_SLOW_STEP,
   OTHER_PART_OF_FOOT,
   PlacementData,
+  type ParityState,
   Row,
   TechCategory,
   TechErrors,
@@ -12,6 +13,19 @@ import {
 import { ParityGraphNode } from "./ParityInternals"
 import { getPlayerAngle } from "./ParityUtils"
 import { StageLayout } from "./StageLayouts"
+
+export function switchesHold(
+  before: ParityState,
+  after: ParityState,
+  row: Row
+) {
+  return row.holds.some((hold, col) => {
+    if (!hold || hold.beat < before.beat) return false
+    const old = before.combinedColumns[col],
+      current = after.combinedColumns[col]
+    return old !== current && old !== OTHER_PART_OF_FOOT[current]
+  })
+}
 
 export function calculateRowStats(
   nodes: ParityGraphNode[],
@@ -77,19 +91,8 @@ export function calculateRowStats(
     const techs = new Set<TechCategory>()
     const errors = new Set<TechErrors>()
 
-    for (let c = 0; c < currentRow.holds.length; c++) {
-      if (currentRow.holds[c] === undefined) continue
-      if (currentRow.holds[c]!.beat < data.initialState.beat) continue // the new hold wasn't there in the previous row
-      const initialFoot = data.initialState.combinedColumns[c]
-      const resultFoot = data.resultState.combinedColumns[c]
-      if (
-        initialFoot != resultFoot &&
-        initialFoot != OTHER_PART_OF_FOOT[resultFoot]
-      ) {
-        techs.add(TechCategory.Holdswitch)
-        break
-      }
-    }
+    if (switchesHold(initialState, currentState, currentRow))
+      techs.add(TechCategory.Holdswitch)
 
     if (!techs.has(TechCategory.Holdswitch) && !data.jumped) {
       if (

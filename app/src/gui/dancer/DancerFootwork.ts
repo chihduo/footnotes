@@ -5,10 +5,14 @@ import { clamp } from "../../util/Math"
 export const PANEL_SPACING = 0.32 // metres between panel centres
 export const FOOT_SPEED_LIMIT = 2.5 // metres per real second, including lift
 export const FOOT_TURN_LIMIT = 2 * Math.PI // radians per real second
-const COMFORT_SPEED = 1.85
+export const COMFORT_SPEED = 1.85
+export const MAX_SWING_SECONDS = 1.15
+export const MAX_DWELL_SECONDS = 0.035
 const inset = 0.095 // metres from the panel centre toward an edge or corner
 const offsets = [0, -inset, inset]
-const panelLandings = offsets.flatMap(dx => offsets.map(dz => ({ dx, dz })))
+export const panelLandings = offsets.flatMap(dx =>
+  offsets.map(dz => ({ dx, dz }))
+)
 const centreOnly = [{ dx: 0, dz: 0 }]
 
 export interface DancerTiming {
@@ -111,6 +115,39 @@ function speedTimesDuration(distance: number, height: number) {
   return Math.hypot(peakSlope * distance, Math.PI * height)
 }
 
+// Both the search and the renderer use the same lift and peak swing speed.
+export function landingTravel(hit: Contact, distance: number, seconds: number) {
+  return speedTimesDuration(distance, stepHeight(hit, distance, seconds))
+}
+
+export function swingStart(
+  hit: Contact,
+  old: Contact,
+  support: number,
+  rate: number,
+  holdEnd = old.holdEnd
+) {
+  const dwell = Math.min(
+    MAX_DWELL_SECONDS * rate,
+    (hit.second - old.second) * 0.2
+  )
+  return Math.min(
+    hit.second,
+    Math.max(
+      hit.start,
+      old.second + dwell,
+      hit.pivot ? -Infinity : Math.max(support, holdEnd),
+      hit.second - MAX_SWING_SECONDS * rate
+    )
+  )
+}
+
+export function landingIndex(pair: number, side: number) {
+  return side === 0
+    ? Math.floor(pair / panelLandings.length)
+    : pair % panelLandings.length
+}
+
 export function comfortableSwingSeconds(
   distance: number,
   height: number,
@@ -190,7 +227,11 @@ function chooseLandings(track: Contact[], rate: number) {
   }
 }
 
-export function planFootwork(tracks: Contact[][], rate: number) {
+export function planFootwork(
+  tracks: Contact[][],
+  rate: number,
+  landings?: ReadonlyMap<number, number>
+) {
   for (const [side, track] of tracks.entries()) {
     const other = tracks[1 - side]
     let otherIndex = 1,
@@ -207,27 +248,30 @@ export function planFootwork(tracks: Contact[][], rate: number) {
         const landing = other[otherIndex++]
         if (!landing.pivot) support = landing.second
       }
-      const dwell = Math.min(0.035 * rate, (hit.second - old.second) * 0.2)
-      hit.start = Math.min(
-        hit.second,
-        Math.max(
-          hit.start,
-          old.second + dwell,
-          hit.pivot ? -Infinity : Math.max(support, old.holdEnd),
-          hit.second - 1.15 * rate
-        )
-      )
+      hit.start = swingStart(hit, old, support, rate)
     }
-    chooseLandings(track, rate)
+    if (landings) {
+      for (const hit of track.slice(1)) {
+        const offset =
+          panelLandings[landingIndex(landings.get(hit.beat)!, side)]
+        hit.x += offset.dx
+        hit.z += offset.dz
+      }
+    } else chooseLandings(track, rate)
     // Work back from each mandatory heel/toe orientation. A preceding tap
     // can already point toward the bracket while it lands on its own panel.
     let bracketYaw = 0
     let remainingTurn = Infinity
+    // For a selected landing plan, keep an angular route to the next mandatory
+    // bracket. Single-panel taps can point toward it before the bracket lands.
+    const nextBracket: { yaw: number; reach: number }[] = []
     for (let i = track.length - 1; i > 0; i--) {
       const hit = track[i]
       if (hit.toe >= 0) {
         bracketYaw = hit.yaw
         remainingTurn = 0
+      } else if (remainingTurn < Math.PI && landings) {
+        nextBracket[i] = { yaw: bracketYaw, reach: remainingTurn }
       } else if (remainingTurn < Math.PI) {
         hit.yaw =
           bracketYaw +
@@ -243,6 +287,17 @@ export function planFootwork(tracks: Contact[][], rate: number) {
       const distance = Math.hypot(hit.x - old.x, hit.z - old.z)
       hit.height = stepHeight(hit, distance, window)
       const travel = speedTimesDuration(distance, hit.height)
+      const target = nextBracket[i]
+      if (target) {
+        const toBracket = turnBetween(old.yaw, target.yaw)
+        const room = (window * FOOT_TURN_LIMIT) / peakSlope
+        const preferred = clamp(
+          turnBetween(old.yaw, hit.yaw),
+          toBracket - target.reach,
+          toBracket + target.reach
+        )
+        hit.yaw = old.yaw + clamp(preferred, -room, room)
+      }
       const turn = turnBetween(old.yaw, hit.yaw)
       const duration = Math.min(
         window,

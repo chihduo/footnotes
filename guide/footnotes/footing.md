@@ -1,7 +1,7 @@
 # How the bot chooses your feet
 
 The dancing bot doesn't decide one step at a time.
-When a chart loads, Footnotes looks at the whole chart and chooses a foot for every arrow, picking the combination that's easiest to dance from start to finish.
+At your selected playback speed, every footing style looks for the playable plan with the fewest **Fast steps**. A beat counts once even when both feet exceed the limit. When plans tie, your move preferences and footing style guide the choice.
 Rhythm games call this the chart's parity, and Footnotes works it out with SMEditor's [parity checker](../parity) and the rules below.
 
 ## The rules
@@ -9,11 +9,11 @@ Rhythm games call this the chart's parity, and Footnotes works it out with SMEdi
 1. **One foot per arrow, two for a jump.** Each arrow is stepped by one foot. When two arrows start together, the bot usually lands one foot on each.
 2. **Two feet never share an arrow.** If one foot is standing on an arrow, putting the other foot on it doesn't press it again. So when the same arrow comes twice in a row, the foot that's already on it steps it again. On the bot, that foot disappears for a moment and lands again on the beat.
 3. **Move as little as you can.** Every move takes effort, more the farther a foot travels and much more the faster it has to get there. The bot keeps a foot where it is when it can, and plans ahead: if an arrow is coming back soon, it leaves a foot near it. [How effort is counted](#how-effort-is-counted) has the details.
-4. **Free the foot on Up or Down.** All footing styles plan ahead so one foot can leave Up or Down before the other has to swing from Left to Right or back. This also applies on doubles when the two side arrows lie on opposite sides of the planted foot. A sustained hold or a foot assignment in the chart editor can still require the swing.
+4. **Free the foot on Up or Down.** With **Style default**, all footing styles prefer to leave Up or Down before the other foot has to swing from Left to Right or back. This also applies on doubles when the two side arrows lie on opposite sides of the planted foot. A sustained hold or a foot assignment in the chart editor can still require the swing.
 5. **Alternate when it's comfortable.** Left, right, left, right is the default, as long as each foot can stay on its own side of the pad.
 6. **The same foot twice is fine when it's slow.** When steps are 0.4 seconds or more apart, the bot would rather step twice with the same foot than cross your legs over.
 7. **Favor alternating in fast passages.** At intervals of 0.2 seconds or less, the bot prefers to alternate. It can still take two steps with one foot to free the other foot from Up or Down.
-8. **Face the screen.** Minimal effort, Natural and Alternating keep the dancer facing the screen. If the plan puts the left foot on Right and the right foot on Left, the bot looks for a route that adds no fast steps for either foot.
+8. **Face the screen.** Minimal effort, Natural and Alternating keep the dancer facing the screen. At the same Fast steps count, the default preference favors fewer stances with the left foot on Right and the right foot on Left.
 9. **Keep holds pressed.** The shoe stays in contact with the panel through the end of the hold.
 10. **Use the heel and toes together when needed.** If three arrows fall together, or a jump comes during a hold, one foot can cover two neighboring panels. When one hold ends exactly as a neighboring hold begins, the foot can also pivot with the heel on one panel and the toes on the other.
 
@@ -51,7 +51,7 @@ Minimal effort and Free style add 60 for any move straight across the pad. For e
 | Across the pad (Left–Right) | 0.5 s             | 192    |
 | Across the pad (Left–Right) | 0.25 s            | 288    |
 
-The bot adds these up, together with the costs of crossing over, turning, and stepping twice with the same foot, and picks the footing with the smallest total for the whole chart.
+Among plans tied on fast beats and move preferences, the bot uses the total effort for the whole chart, including the costs of crossing over, turning, and stepping twice with the same foot.
 
 ## Examples
 
@@ -91,7 +91,7 @@ Open **Footing → Move preferences…** in the bottom bar. On dance singles and
 | Side-to-side swing | Keeps one foot on Up or Down while the other travels between Left and Right. |
 | Crossed feet on Left and Right | Faces the screen with the left foot on Right and the right foot on Left. Free style can still turn around and reach those arrows with uncrossed legs. |
 
-**Style default** follows the selected footing style. **Allow** lets the bot choose the move when it helps. **Exclude** keeps the move out of the suggested steps. The pad examples use blue **L** for the left foot and orange **R** for the right foot.
+**Style default** favors avoiding the move when plans tie on fast beats. **Allow** lets the selected style use the move freely. **Exclude** rules the move out even if this increases the number of fast beats. The pad examples use blue **L** for the left foot and orange **R** for the right foot.
 
 **Apply** remembers your choices across songs on this device and recalculates at the current playback position. Compare the **Fast steps** counts at your current speed, then choose **Show first changed beat** to see where the new footing starts to differ. **Restore defaults** resets both choices when you apply.
 

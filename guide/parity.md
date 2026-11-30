@@ -12,13 +12,12 @@ SMEditor to automatically identify tech and warn you about flow errors.
 You can enable parity checking using the default keybind `E`, through *View > Parity > Enable parity checking*,
 or the preferences menu.
 
-The **Footing** setting in the Parity preferences chooses how feet are predicted.
+All footing styles minimize the number of **Fast steps** at the selected playback rate while honoring excluded moves and foot assignments. The **Footing** setting in Parity preferences guides the choice between equally fast plans.
 **Minimal effort**, the default in Footnotes, moves feet as little as it can: each move costs more the farther and faster the foot travels.
 **Natural** lets a foot step twice in a row when steps are slow and never puts both feet on one arrow, and Minimal effort keeps these rules.
 **Alternating** favors alternating feet, even in slow passages.
 These three styles keep the dancer facing the screen. **Free style** uses Minimal effort scoring and can turn on four-panel singles when doing so reduces fast steps.
-On Dance single and double charts, all footing styles avoid sending the same foot between Left and Right around the other foot planted on Up or Down. Holds and explicit foot assignments can require that move.
-In Footnotes, none of them presses two arrows with one foot (a bracket) unless the chart leaves no other way, such as three arrows at once.
+On Dance single and double charts, the default preference favors fewer swings around a foot planted on Up or Down when the warning counts tie. The bot can press two neighboring arrows with one foot (a bracket) to maintain a hold, cover a three-arrow row, or reduce fast beats.
 See [How the bot chooses your feet](./footnotes/footing) for the rules.
 
 ::: tip

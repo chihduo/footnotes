@@ -5,7 +5,7 @@
 // be extracted from SMEditor (some chart/note types/functions will need to be recreated)
 
 import type { DancerTiming } from "../../../gui/dancer/DancerFootwork"
-import { selectDanceRotation } from "../../../gui/dancer/DancerRotation"
+import { visitDanceRotations } from "../../../gui/dancer/DancerRotation"
 import {
   DancerStepPlan,
   type DancerChoreography,
@@ -17,6 +17,7 @@ import {
   isHoldNote,
 } from "../../sm/NoteTypes"
 import { ParityCostCalculator } from "./ParityCost"
+import { planFastSteps } from "./FastStepPlanner"
 import {
   FEET,
   Foot,
@@ -49,6 +50,28 @@ const SECOND_EPSILON = 0.0005
 type PathPriority = "style" | "swings" | "uncrossed"
 type RowConflict = MoveConflict & { row: number }
 type PhysicalPath = { keys: string[]; cost: number }
+
+interface PlanScore {
+  faults: number
+  rows: number
+  fast: number
+  turned: boolean
+  swings: number
+  crossed: number
+  effort: number
+}
+
+function comparePlans(a: PlanScore, b: PlanScore) {
+  return (
+    a.faults - b.faults ||
+    b.rows - a.rows ||
+    a.fast - b.fast ||
+    Number(a.turned) - Number(b.turned) ||
+    a.swings - b.swings ||
+    a.crossed - b.crossed ||
+    a.effort - b.effort
+  )
+}
 
 interface FootingPath {
   cost: number
@@ -134,6 +157,7 @@ export class ParityInternals {
   private nEdges = 0
 
   // The best path found so far
+  private stylePlan?: ParityComputeData
   bestPath?: string[]
   bestPathCost = 0
   bestPathSet?: Set<string>
@@ -179,7 +203,7 @@ export class ParityInternals {
       gameType,
       undefined,
       footing,
-      moves.swing === "exclude" ? worldToLocal : undefined
+      worldToLocal
     )
     this.initialNode = new ParityGraphNode(
       new ParityState(this.initialRow, [], new Array(5).fill(-1))
@@ -197,86 +221,184 @@ export class ParityInternals {
   ) {
     const original = this.planFixedFacing(startBeat, endBeat, notedata, timing)
     if (!original) return null
-    const conflict = this.firstConflict(this.bestPath!)
+    const fullPath = this.bestPath!
+    const fixed = this.validPrefix(
+      original,
+      this.firstConflict(fullPath),
+      timing
+    )
     if (
-      this.footing === "Free style" &&
-      this.layout.name === "dance-single" &&
-      timing &&
-      Number.isFinite(timing.rate) &&
-      timing.rate > 0
-    ) {
-      const rotated = this.rotatedPlan(notedata, timing, original, conflict)
-      if (rotated) return rotated
+      this.footing !== "Free style" ||
+      this.layout.name !== "dance-single" ||
+      !timing ||
+      !Number.isFinite(timing.rate) ||
+      timing.rate <= 0
+    )
+      return fixed
+    return this.rotatedPlan(notedata, timing, original, fixed, fullPath)
+  }
+
+  // Generate the same turn candidates when a move is allowed or excluded.
+  // A stricter frame can put the shoes in position for a bridge that the
+  // cheapest unrestricted frame misses. Check preferences in world coordinates
+  // on the completed choreography.
+  private rotationFrames(
+    notes: Notedata,
+    timing: DancerTiming,
+    columns?: number[],
+    current?: ParityComputeData
+  ) {
+    const choices = ["allow", "default", "exclude"] as const
+    const frames = new Map<string, ParityComputeData>()
+    for (const swing of choices)
+      for (const crossed of choices) {
+        // After a turn, reversed world panels can be an uncrossed stance.
+        if (columns && crossed === "exclude") continue
+        const setting = { swing, crossed }
+        const reuse =
+          current &&
+          this.moves.swing === setting.swing &&
+          this.moves.crossed === setting.crossed
+        const solver = reuse
+          ? this
+          : new ParityInternals(
+              this.layout.name,
+              this.footing,
+              setting,
+              columns
+            )
+        const timed = reuse
+          ? current
+          : solver.planFixedFacing(
+              notes[0]?.beat ?? 0,
+              notes.at(-1)?.beat ?? 0,
+              notes,
+              timing
+            )
+        for (const data of [timed, solver.stylePlan]) {
+          if (!data) continue
+          const key =
+            data.states.map(s => s.action.join("")).join("/") +
+            "|" +
+            (data.landings?.join(",") ?? data.crossingPlan ?? "original")
+          frames.set(key, data)
+        }
+      }
+    return [...frames.values()]
+  }
+
+  // A turned bracket faces its local screen. The graph itself uses world
+  // arrows for foot overrides, anchored swings and the debug display.
+  private scorePlan(
+    keys: string[],
+    data: ParityComputeData,
+    rows: number,
+    timing: DancerTiming,
+    columns?: number[]
+  ): PlanScore {
+    let faults = 0,
+      swings = 0,
+      crossed = 0,
+      effort = 0
+    let previous = this.initialNode
+    // Compare physical validity over the entire chart, including unavoidable
+    // contacts after an exclusion. Compare warnings only on the playable prefix.
+    for (let i = 0; i < keys.length - 2; i++) {
+      const node = this.nodeMap.get(keys[i + 1])!
+      const edge = previous.children.get(node.key)!
+      const facingScreen =
+        !data.choreography ||
+        this.notedataRows[i].second <= data.choreography.turn.start
+      const correction =
+        columns && !facingScreen
+          ? this.costCalc.calcTwistedFoot(
+              { resultState: node.state },
+              columns
+            ) - (edge.TWISTED_FOOT ?? 0)
+          : 0
+      faults += (edge.CONTACT_COST ?? 0) - (edge.BRACKET ?? 0) + correction
+      previous = node
+      if (i >= rows) continue
+      if (this.moves.swing === "default") swings += edge.ANCHORED_SWING ?? 0
+      if (this.moves.crossed === "default" && facingScreen)
+        crossed += edge.REVERSED_SIDES ?? 0
+      effort += edge.TOTAL + correction
     }
-    return this.validPrefix(original, conflict)
+    const stop = this.notedataRows[rows]?.beat ?? Infinity
+    const fast = new DancerStepPlan(data, this.layout, timing).fastSteps.filter(
+      s => s.beat < stop
+    ).length
+    return {
+      faults,
+      rows,
+      fast,
+      turned: !!data.choreography,
+      swings,
+      crossed,
+      effort,
+    }
   }
 
   private rotatedPlan(
     notedata: Notedata,
     timing: DancerTiming,
     original: ParityComputeData,
-    fixedConflict?: RowConflict
+    fixed: ParityComputeData,
+    fixedPath: string[]
   ) {
-    let partial:
+    const total = this.notedataRows.length
+    let best = this.scorePlan(
+      fixedPath,
+      fixed,
+      fixed.rowTimestamps.length,
+      timing
+    )
+    // Keep the fixed-facing plan when a turn cannot reduce its warning count.
+    const ceiling = () =>
+      best.rows === total && !best.faults ? best.fast : Infinity
+    if (!ceiling()) return fixed
+    let selected:
       | {
           path: PhysicalPath
           choreography: DancerChoreography
-          conflict: RowConflict
+          conflict?: RowConflict
         }
       | undefined
-    const rotation = selectDanceRotation(
+    visitDanceRotations(
       notedata,
       timing,
-      original,
-      (local, frameTiming, columns) =>
-        new ParityInternals(
-          this.layout.name,
-          this.footing,
-          {
-            ...this.moves,
-            crossed:
-              this.moves.crossed === "exclude" ? "default" : this.moves.crossed,
-          },
+      () => this.rotationFrames(notedata, timing, undefined, original),
+      (notes, frameTiming, columns) =>
+        this.rotationFrames(notes, frameTiming, columns),
+      ceiling,
+      ({ actions, choreography, columns }) => {
+        const path = this.physicalPath(actions)
+        if (!path) return
+        const conflict = this.firstConflict(path.keys, choreography)
+        const rows = conflict?.row ?? total
+        if (!best.faults && rows < best.rows) return
+        const score = this.scorePlan(
+          path.keys,
+          { ...original, choreography },
+          rows,
+          timing,
           columns
-        ).planFixedFacing(
-          local[0]?.beat ?? 0,
-          local.at(-1)?.beat ?? 0,
-          local,
-          frameTiming
-        ),
-      this.strictMoves
-        ? candidate => {
-            const path = this.physicalPath(candidate.actions)
-            if (!path) return false
-            const conflict = this.firstConflict(
-              path.keys,
-              candidate.choreography
-            )
-            if (!conflict) return true
-            // A turn can get past a crossed stance even when a later required
-            // swing blocks every plan. Preserve the longer playable passage.
-            if (
-              fixedConflict &&
-              conflict.row > (partial?.conflict.row ?? fixedConflict.row)
-            )
-              partial = { path, choreography: candidate.choreography, conflict }
-            return false
-          }
-        : undefined,
-      !!fixedConflict
+        )
+        if (comparePlans(score, best) >= 0) return
+        best = score
+        selected = { path, choreography, conflict }
+      }
     )
-    const path = rotation ? this.physicalPath(rotation.actions) : partial?.path
-    if (!path) return
+    if (!selected) return fixed
+    const { path, choreography, conflict } = selected
     this.bestPath = path.keys
     this.bestPathSet = new Set(path.keys)
     this.bestPathCost = path.cost
-    const result = this.pathResult(
-      path.keys,
-      undefined,
-      timing.rate,
-      rotation?.choreography ?? partial?.choreography
+    return this.validPrefix(
+      this.pathResult(path.keys, undefined, timing.rate, choreography),
+      conflict,
+      timing
     )
-    return rotation ? result : this.validPrefix(result, partial?.conflict)
   }
 
   // Project a turned plan back onto the chart's physical arrows and overrides.
@@ -320,7 +442,11 @@ export class ParityInternals {
     }
   }
 
-  private validPrefix(data: ParityComputeData, conflict?: RowConflict) {
+  private validPrefix(
+    data: ParityComputeData,
+    conflict?: RowConflict,
+    timing?: DancerTiming
+  ) {
     if (!conflict) return data
     // A diagnostic path can contain the forced move. Publish only the valid
     // prefix, so the dancer and the note highlights never suggest it.
@@ -346,13 +472,14 @@ export class ParityInternals {
       ),
       stances: data.choreography.stances.filter(beforeConflict),
     }
+    const prefix = this.pathResult(
+      path,
+      data.crossingPlan,
+      data.plannedRate,
+      choreography
+    )
     return {
-      ...this.pathResult(
-        path,
-        data.crossingPlan,
-        data.plannedRate,
-        choreography
-      ),
+      ...(!choreography && timing ? this.fastestFixed(prefix, timing) : prefix),
       moveConflict: { beat: conflict.beat, moves: conflict.moves },
     }
   }
@@ -364,7 +491,9 @@ export class ParityInternals {
     timing?: DancerTiming
   ) {
     const data = this.planFixedFacing(startBeat, endBeat, notedata, timing)
-    return data && this.validPrefix(data, this.firstConflict(this.bestPath!))
+    return (
+      data && this.validPrefix(data, this.firstConflict(this.bestPath!), timing)
+    )
   }
 
   private planFixedFacing(
@@ -408,7 +537,32 @@ export class ParityInternals {
       return null
     }
 
-    return this.pathResult(this.bestPath, crossingPlan, timing?.rate)
+    const original = this.pathResult(this.bestPath, crossingPlan, timing?.rate)
+    this.stylePlan = original
+    return timing && !this.firstConflict(this.bestPath)
+      ? this.fastestFixed(original, timing)
+      : original
+  }
+
+  private fastestFixed(original: ParityComputeData, timing: DancerTiming) {
+    if (!Number.isFinite(timing.rate) || timing.rate <= 0) return original
+    const count = original.rowTimestamps.length
+    const fastest = planFastSteps(
+      this.initialNode,
+      this.nodeRows.slice(0, count),
+      this.notedataRows.slice(0, count),
+      this.layout,
+      timing,
+      this.moves
+    )
+    if (!fastest) return original
+    const keys = [this.initialNode.key, ...fastest.keys, this.endNode.key]
+    this.bestPath = keys
+    this.bestPathSet = new Set(keys)
+    this.bestPathCost = fastest.cost
+    const result = this.pathResult(keys, original.crossingPlan, timing.rate)
+    result.landings = fastest.landings
+    return result
   }
 
   private pathResult(
@@ -455,6 +609,7 @@ export class ParityInternals {
 
     return {
       plannedRate,
+      landings: undefined,
       choreography,
       crossingPlan,
       parityLabels,
@@ -1332,6 +1487,7 @@ export class ParityInternals {
   }
 
   reset() {
+    this.stylePlan = undefined
     this.bestPath = undefined
     this.bestPathCost = 0
     this.bestPathSet = undefined

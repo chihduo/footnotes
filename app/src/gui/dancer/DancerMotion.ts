@@ -1,10 +1,6 @@
 import type { Chart } from "../../chart/sm/Chart"
 import type { ParityComputeData } from "../../chart/stats/parity/ParityWebWorkerTypes"
-import {
-  Foot,
-  OTHER_PART_OF_FOOT,
-  TechCategory,
-} from "../../chart/stats/parity/ParityDataTypes"
+import { Foot, TechCategory } from "../../chart/stats/parity/ParityDataTypes"
 import type { StageLayout } from "../../chart/stats/parity/StageLayouts"
 import { clamp, lerp } from "../../util/Math"
 import { planArmGestures, sampleArmGesture, type ArmAccent } from "./DancerArms"
@@ -19,6 +15,8 @@ import {
   type Contact,
   type DancerTiming,
 } from "./DancerFootwork"
+
+import { chartContact, neutral } from "./DancerContacts"
 
 export { PANEL_SPACING } from "./DancerFootwork"
 export const HIP_SPEED_LIMIT = 1.35
@@ -100,25 +98,6 @@ function indexAt<T extends { second: number }>(items: T[], second: number) {
     else high = mid
   }
   return low
-}
-
-function neutral(side: number): Contact {
-  return {
-    second: -Infinity,
-    beat: -Infinity,
-    start: -Infinity,
-    heel: -1,
-    toe: -1,
-    x: side * 0.1,
-    z: 0,
-    yaw: -side * 0.09,
-    holdEnd: -Infinity,
-    height: 0,
-    fixed: true,
-    pivot: false,
-    jump: false,
-    overLimit: false,
-  }
 }
 
 function plantedFoot(old: Contact, second: number): FootPose {
@@ -231,38 +210,6 @@ function bodyFacing(angle: number, front: Foot | null, previous: number) {
     else return previous
   }
   return clamp(-angle * 0.74, -1.65, 1.65)
-}
-
-// A footswitch can leave both heel columns pointing at the same panel in the
-// parity state. Only one foot actually pressed it. Give the outgoing foot a
-// resting spot on its pad, and hand off a sustained note before lifting it.
-function leavePanel(
-  track: Contact[],
-  side: number,
-  layout: StageLayout,
-  second: number,
-  beat: number,
-  nextRow: number,
-  rate: number
-) {
-  const old = track[track.length - 1]
-  const sign = side === 0 ? -1 : 1
-  const rest = neutral(sign)
-  const padCenter = layout.name.endsWith("double")
-    ? (old.x < 0 ? -1.5 : 1.5) * PANEL_SPACING
-    : 0
-  rest.x += padCenter
-  if (Math.hypot(rest.x - old.x, rest.z - old.z) < 0.16)
-    rest.x = padCenter + sign * 0.2
-  const handoff = old.holdEnd >= second
-  old.fixed = true
-  old.holdEnd = Math.min(old.holdEnd, second)
-  rest.beat = beat
-  rest.start = handoff ? second : -Infinity
-  rest.second = handoff
-    ? second + Math.min(0.16 * rate, (nextRow - second) / 2)
-    : second
-  track.push(rest)
 }
 
 // Continue the last tempo at a comfortable walking cadence. Very fast beats
@@ -379,7 +326,13 @@ export class DancerStepPlan {
     parity:
       | Pick<
           ParityComputeData,
-          "states" | "techRows" | "facingRows" | "crossingPlan" | "choreography"
+          | "states"
+          | "techRows"
+          | "facingRows"
+          | "crossingPlan"
+          | "choreography"
+          | "landings"
+          | "plannedRate"
         >
       | undefined,
     layout: StageLayout,
@@ -388,7 +341,7 @@ export class DancerStepPlan {
     this.rate = Number.isFinite(rate) && rate > 0 ? rate : 1
     this.layout = layout
     const prepared = parity?.choreography
-    if (prepared && prepared.rate === this.rate) {
+    if (prepared?.rate === this.rate) {
       this.tracks = prepared.tracks.map(track => track.slice())
       this.stances = prepared.stances.slice()
       this.turn = prepared.turn
@@ -396,13 +349,18 @@ export class DancerStepPlan {
     }
     if (!parity || parity.states.length <= 2) return
 
-    const flexiblePivot = parity.crossingPlan === "uncrossed"
-    const heldTo = new Map<number, number>()
+    const landings =
+      parity.plannedRate === this.rate && parity.landings
+        ? new Map<number, number>()
+        : undefined
+    const flexiblePivot = !!landings || parity.crossingPlan === "uncrossed"
+    const heldTo: number[] = []
     // The worker returns a start node and an end node around the playable rows.
     for (let i = 1; i < parity.states.length - 1; i++) {
       const row = parity.states[i]
       const holdHeads = holds.get(row.beat)
-      for (const [col, end] of holdHeads ?? []) heldTo.set(col, end)
+      for (const [col, end] of holdHeads ?? []) heldTo[col] = end
+      if (landings) landings.set(row.beat, parity.landings![i - 1])
       const previous = this.stances[this.stances.length - 1]
       const facing = bodyFacing(
         parity.facingRows[i - 1] ?? 0,
@@ -417,92 +375,32 @@ export class DancerStepPlan {
       const maxTurn = (BODY_TURN_LIMIT * turnWindow) / (1.5 * this.rate)
       const yaw = previous.yaw + clamp(turn, -maxTurn, maxTurn)
       const arrivals: Contact[] = []
-      for (const [side, heelPart] of [
-        Foot.LEFT_HEEL,
-        Foot.RIGHT_HEEL,
-      ].entries()) {
-        const toePart = OTHER_PART_OF_FOOT[heelPart]
-        const heel = row.footColumns[heelPart] ?? -1
-        const toe = row.footColumns[toePart] ?? -1
-        const a = layout.layout[heel]
-        if (!a) continue
-        const b = layout.layout[toe]
-        const track = this.tracks[side]
+      for (const [side, track] of this.tracks.entries()) {
+        const heel = side === 0 ? Foot.LEFT_HEEL : Foot.RIGHT_HEEL
+        const toe = side === 0 ? Foot.LEFT_TOE : Foot.RIGHT_TOE
         const old = track[track.length - 1]
-        const holdEnd = Math.max(
-          heldTo.get(heel) ?? -Infinity,
-          heldTo.get(toe) ?? -Infinity
+        const contact = chartContact(
+          old,
+          side,
+          row,
+          heldTo,
+          layout,
+          i + 1 < parity.states.length - 1
+            ? parity.states[i + 1].second
+            : Infinity,
+          this.rate,
+          flexiblePivot,
+          yaw
         )
-        const moved = row.movedFeet.has(heelPart) || row.movedFeet.has(toePart)
+        if (!contact) continue
+        if (contact.pinPrevious) old.fixed = true
+        if (contact.release) old.holdEnd = Math.min(old.holdEnd, row.second)
+        track.push(contact.hit)
         if (
-          !moved &&
-          !row.holdFeet.has(heelPart) &&
-          !row.holdFeet.has(toePart)
-        ) {
-          if (old.heel < 0) continue
-          if (
-            [old.heel, old.toe].some(
-              col =>
-                row.action[col] > Foot.NONE &&
-                row.action[col] !== heelPart &&
-                row.action[col] !== toePart
-            )
-          ) {
-            const nextTime =
-              i + 1 < parity.states.length - 1
-                ? parity.states[i + 1].second
-                : Infinity
-            leavePanel(
-              track,
-              side,
-              layout,
-              row.second,
-              row.beat,
-              nextTime,
-              this.rate
-            )
-            continue
-          }
-        }
-        if (!moved && heel === old.heel && toe === old.toe) continue
-        const otherHeel = side === 0 ? Foot.RIGHT_HEEL : Foot.LEFT_HEEL
-        const sharesPanel = moved && !b && row.footColumns[otherHeel] === heel
-        // Use the free edge of the panel during a same-panel handoff.
-        const edge = sharesPanel ? (side === 0 ? -0.114 : 0.114) : 0
-        const x = (b ? (a.x + b.x) / 2 : a.x) * PANEL_SPACING + edge
-        const z = -(b ? (a.y + b.y) / 2 : a.y) * PANEL_SPACING
-        const footYaw = b
-          ? Math.atan2(a.x - b.x, b.y - a.y)
-          : yaw * 0.78 + (side === 0 ? 0.09 : -0.09)
-        const keepsHold =
-          old.holdEnd >= row.second &&
-          [heel, toe].some(
-            col =>
-              (heldTo.get(col) ?? -Infinity) >= row.second &&
-              (col === old.heel || col === old.toe)
-          )
-        const fixedHold = keepsHold && !flexiblePivot
-        if (fixedHold) old.fixed = true
-        const arrival = {
-          second: row.second,
-          beat: row.beat,
-          start: -Infinity,
-          x,
-          z,
-          yaw: footYaw,
-          heel,
-          toe,
-          holdEnd,
-          height: 0,
-          // A bracket has a fixed midpoint. Its single-panel entry or exit
-          // can use an inside corner while the planted shoe pivots.
-          fixed: !!b || sharesPanel || fixedHold,
-          pivot: keepsHold,
-          jump: false,
-          overLimit: false,
-        }
-        track.push(arrival)
-        if (moved) arrivals.push(arrival)
+          !contact.release &&
+          (row.movedFeet.has(heel) || row.movedFeet.has(toe))
+        )
+          arrivals.push(contact.hit)
       }
       const kinds = parity.techRows[i - 1]
       const crossed = kinds?.has(TechCategory.Crossovers) ?? false
@@ -517,7 +415,7 @@ export class DancerStepPlan {
         crossed,
       })
     }
-    planFootwork(this.tracks, this.rate)
+    planFootwork(this.tracks, this.rate, landings)
   }
   // An intro turn must finish before either shoe unloads or the body prepares
   // for the first chart row. Both times come from the chosen footing.
