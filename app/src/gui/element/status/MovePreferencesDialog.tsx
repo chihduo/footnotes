@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import type { App } from "../../../App"
 import type { Chart } from "../../../chart/sm/Chart"
@@ -19,6 +19,7 @@ import {
 import { useOption } from "../../../util/Hooks"
 import { EventHandler } from "../../../util/EventHandler"
 import { firstChangedFootingBeat } from "../../dancer/FootingComparison"
+import { getWindowBounds, WINDOW_MARGIN } from "../../window/Window"
 
 const moveDescriptions = {
   swing:
@@ -140,11 +141,27 @@ export function MovePreferencesDialog({
   const exceptions = FOOTING_MOVES.filter(
     move => saved[move] !== effective[move]
   )
-  useEffect(() => {
-    const el = ref.current!
-    el.showModal()
-    return () => el.close()
-  }, [])
+  useLayoutEffect(() => {
+    const dialog = ref.current!
+    const statusBar = document.getElementById("status-widget")
+    function position() {
+      const { left, top, width, height } = getWindowBounds(app.view)
+      const right = document.documentElement.clientWidth - left - width
+      const bottom = document.documentElement.clientHeight - top - height
+      dialog.style.inset = `${top}px ${right}px ${bottom}px ${left}px`
+      dialog.style.maxWidth = Math.max(0, width - 2 * WINDOW_MARGIN) + "px"
+      dialog.style.maxHeight = Math.max(0, height - 2 * WINDOW_MARGIN) + "px"
+    }
+    position()
+    dialog.showModal()
+    const observer = new ResizeObserver(position)
+    observer.observe(app.view)
+    if (statusBar) observer.observe(statusBar)
+    return () => {
+      observer.disconnect()
+      dialog.close()
+    }
+  }, [app])
   useEffect(() => {
     const error = (which: Chart) => {
       if (which === chart) setFailed(true)

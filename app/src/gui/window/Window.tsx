@@ -13,7 +13,26 @@ import { ReactIcon } from "../Icons"
 import { WindowContext } from "./WindowManager"
 
 // The space a window shrunk to fit keeps from the edges of its area, in pixels
-const WINDOW_MARGIN = 8
+export const WINDOW_MARGIN = 8
+
+// The area windows stay in: the canvas, and in practice mode only the part
+// above the bottom bar, since the bar is drawn over windows
+export function getWindowBounds(view: HTMLCanvasElement) {
+  const canvas = view.getBoundingClientRect()
+  let bottom = canvas.bottom
+  if (document.body.classList.contains("practice")) {
+    const bar = document
+      .getElementById("status-widget")
+      ?.getBoundingClientRect()
+    if (bar && bar.height > 0) bottom = Math.min(bottom, bar.top)
+  }
+  return {
+    left: canvas.left,
+    top: canvas.top,
+    width: canvas.width,
+    height: bottom - canvas.top,
+  }
+}
 
 export interface WindowOptions {
   title: string
@@ -78,29 +97,10 @@ export function Window(props: { focused: boolean }) {
     return () => resizeObserver.disconnect()
   }, [windowElement])
 
-  // The area windows stay in: the canvas, and in practice mode only the part
-  // above the bottom bar, since the bar is drawn over windows
-  function getBounds() {
-    const canvas = windowData!.app.view.getBoundingClientRect()
-    let bottom = canvas.bottom
-    if (document.body.classList.contains("practice")) {
-      const bar = document
-        .getElementById("status-widget")
-        ?.getBoundingClientRect()
-      if (bar && bar.height > 0) bottom = Math.min(bottom, bar.top)
-    }
-    return {
-      left: canvas.left,
-      top: canvas.top,
-      width: canvas.width,
-      height: bottom - canvas.top,
-    }
-  }
-
   // Shrinks the window if it's bigger than its area, as on phones. Its content
   // gets narrower or scrolls
   function fit() {
-    const bounds = getBounds()
+    const bounds = getWindowBounds(windowData!.app.view)
     const element = windowElement.current!
     const view = viewElement.current!
     const navbarHeight = element.offsetHeight - view.offsetHeight
@@ -110,7 +110,7 @@ export function Window(props: { focused: boolean }) {
   }
 
   function clampPosition(position: { x: number; y: number }) {
-    const bounds = getBounds()
+    const bounds = getWindowBounds(windowData!.app.view)
     return {
       x: clamp(
         position.x,
@@ -148,7 +148,7 @@ export function Window(props: { focused: boolean }) {
     // In practice mode, windows open in the middle of the stage, between the
     // top and bottom bars
     const area = document.body.classList.contains("practice")
-      ? getBounds()
+      ? getWindowBounds(windowData!.app.view)
       : {
           left: 0,
           top: 0,
