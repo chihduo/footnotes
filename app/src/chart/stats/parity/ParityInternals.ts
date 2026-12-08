@@ -38,6 +38,8 @@ import {
 } from "./ParityWebWorkerTypes"
 import {
   DEFAULT_MOVES,
+  MOVE_EDGES,
+  excludedFootingMoves,
   type FootingMove,
   type MoveConflict,
   type MovePreferences,
@@ -104,7 +106,8 @@ export class ParityInternals {
   private readonly costCalc: ParityCostCalculator
   private readonly layout: StageLayout
   private readonly footing: FootingStyle
-  private readonly strictMoves: boolean
+  private readonly moves: Readonly<MovePreferences>
+  private readonly excludedMoves: FootingMove[]
 
   private readonly initialRow = {
     notes: [],
@@ -186,7 +189,7 @@ export class ParityInternals {
   constructor(
     gameType: string,
     footing: FootingStyle = "Natural",
-    private readonly moves: Readonly<MovePreferences> = DEFAULT_MOVES,
+    moves: Partial<MovePreferences> = DEFAULT_MOVES,
     worldToLocal?: number[]
   ) {
     this.notedataRows = []
@@ -196,9 +199,12 @@ export class ParityInternals {
     }
 
     this.footing = footing
-    this.strictMoves =
-      this.layout.lateralSupports.length > 0 &&
-      (moves.swing === "exclude" || moves.crossed === "exclude")
+    this.moves = {
+      ...DEFAULT_MOVES,
+      ...moves,
+      bracket: moves.bracket === "allow" ? "allow" : DEFAULT_MOVES.bracket,
+    }
+    this.excludedMoves = excludedFootingMoves(this.moves, this.layout)
     this.costCalc = new ParityCostCalculator(
       gameType,
       undefined,
@@ -250,40 +256,48 @@ export class ParityInternals {
   ) {
     const choices = ["allow", "default", "exclude"] as const
     const frames = new Map<string, ParityComputeData>()
-    for (const swing of choices)
-      for (const crossed of choices) {
-        // After a turn, reversed world panels can be an uncrossed stance.
-        if (columns && crossed === "exclude") continue
-        const setting = { swing, crossed }
-        const reuse =
-          current &&
-          this.moves.swing === setting.swing &&
-          this.moves.crossed === setting.crossed
-        const solver = reuse
-          ? this
-          : new ParityInternals(
-              this.layout.name,
-              this.footing,
-              setting,
-              columns
-            )
-        const timed = reuse
-          ? current
-          : solver.planFixedFacing(
-              notes[0]?.beat ?? 0,
-              notes.at(-1)?.beat ?? 0,
-              notes,
-              timing
-            )
-        for (const data of [timed, solver.stylePlan]) {
-          if (!data) continue
-          const key =
-            data.states.map(s => s.action.join("")).join("/") +
-            "|" +
-            (data.landings?.join(",") ?? data.crossingPlan ?? "original")
-          frames.set(key, data)
+    // Allow also considers the bracket-free frames. They may offer a better
+    // place to turn even when the full fixed-facing plan benefits from brackets.
+    const brackets =
+      this.moves.bracket === "allow"
+        ? (["allow", "exclude"] as const)
+        : (["exclude"] as const)
+    for (const bracket of brackets)
+      for (const swing of choices)
+        for (const crossed of choices) {
+          // After a turn, reversed world panels can be an uncrossed stance.
+          if (columns && crossed === "exclude") continue
+          const setting = { swing, crossed, bracket }
+          const reuse =
+            current &&
+            this.moves.bracket === bracket &&
+            this.moves.swing === setting.swing &&
+            this.moves.crossed === setting.crossed
+          const solver = reuse
+            ? this
+            : new ParityInternals(
+                this.layout.name,
+                this.footing,
+                setting,
+                columns
+              )
+          const timed = reuse
+            ? current
+            : solver.planFixedFacing(
+                notes[0]?.beat ?? 0,
+                notes.at(-1)?.beat ?? 0,
+                notes,
+                timing
+              )
+          for (const data of [timed, solver.stylePlan]) {
+            if (!data) continue
+            const key =
+              data.states.map(s => s.action.join("")).join("/") +
+              "|" +
+              (data.landings?.join(",") ?? data.crossingPlan ?? "original")
+            frames.set(key, data)
+          }
         }
-      }
     return [...frames.values()]
   }
 
@@ -424,20 +438,18 @@ export class ParityInternals {
   }
 
   private firstConflict(path: string[], choreography?: DancerChoreography) {
-    if (!this.strictMoves) return
+    if (!this.excludedMoves.length) return
     const nodes = this.pathNodes(path)
     for (let i = 0; i < nodes.length - 2; i++) {
       const row = this.notedataRows[i]
       const edge = nodes[i].children.get(nodes[i + 1].key)!
-      const moves: FootingMove[] = []
-      if (this.moves.swing === "exclude" && edge.ANCHORED_SWING)
-        moves.push("swing")
-      if (
-        this.moves.crossed === "exclude" &&
-        edge.REVERSED_SIDES &&
-        (!choreography || row.second <= choreography.turn.start)
+      const moves = this.excludedMoves.filter(
+        move =>
+          edge[MOVE_EDGES[move]] &&
+          (move !== "crossed" ||
+            !choreography ||
+            row.second <= choreography.turn.start)
       )
-        moves.push("crossed")
       if (moves.length) return { row: i, beat: row.beat, moves }
     }
   }
@@ -1112,7 +1124,7 @@ export class ParityInternals {
       this.debugStats.cachedBestRows = 0
     }
     this.bestPath = best?.path.split("*")
-    if (this.bestPath && this.strictMoves) {
+    if (this.bestPath && this.excludedMoves.length) {
       const nodes = this.pathNodes(this.bestPath)
       if (
         nodes.some(
@@ -1171,16 +1183,14 @@ export class ParityInternals {
             prefix.requiredContactCost +
             (edge.CONTACT_COST ?? 0) -
             (edge.BRACKET ?? 0)
-          const veto =
-            (this.moves.swing === "exclude" && edge.ANCHORED_SWING) ||
-            (this.moves.crossed === "exclude" && edge.REVERSED_SIDES)
+          const veto = this.excludedMoves.some(move => edge[MOVE_EDGES[move]])
           const firstExcludedRow = veto
             ? Math.min(prefix.firstExcludedRow, row + 1)
             : prefix.firstExcludedRow
           const old = rowBest.get(child)
           if (old) {
             // When every complete path conflicts, keep the longest playable prefix.
-            let order = this.strictMoves
+            let order = this.excludedMoves.length
               ? requiredContactCost - old.requiredContactCost ||
                 old.firstExcludedRow - firstExcludedRow
               : 0

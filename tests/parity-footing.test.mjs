@@ -193,7 +193,7 @@ test("the rule recognizes actual occupied panels, including the toes of a bracke
     const notes = [start, end].flatMap((row, beat) =>
       row.map(([col, foot]) => note(beat, col, foot))
     )
-    const engine = new ParityInternals(type)
+    const engine = moveEngine({ bracket: "allow" }, "Natural", type)
     solve(engine, notes)
     const [, before, after] = engine.bestPath
     return !!engine.nodeMap.get(before).children.get(after).ANCHORED_SWING
@@ -323,7 +323,7 @@ function playSequence(engine, notes, rate, checkSpeed = true) {
 
 test("uncrosses a side jump with a grounded hold pivot and no new fast steps", () => {
   for (const style of FOOTING_STYLES) {
-    const engine = new ParityInternals("dance-single", style)
+    const engine = moveEngine({ bracket: "allow" }, style)
     const notes = holdSequence()
     const old = playSequence(engine, notes, 1, false)
     assert.deepEqual(
@@ -355,8 +355,8 @@ test("uncrosses a side jump with a grounded hold pivot and no new fast steps", (
   }
 })
 
-test("accepts a different footing when it removes fast beats in a hold sequence", () => {
-  const engine = new ParityInternals("dance-single", "Minimal effort")
+test("allowing brackets can remove fast beats in a hold sequence", () => {
+  const engine = moveEngine({ bracket: "allow" })
   const notes = holdSequence().slice(0, -1)
   const original = playSequence(engine, notes, 1.25, false)
   const checked = playSequence(engine, notes, 1.25)
@@ -365,6 +365,10 @@ test("accepts a different footing when it removes fast beats in a hold sequence"
     checked.motion.fastSteps.map(s => s.beat),
     [7.75, 8.25]
   )
+  const excluded = playSequence(moveEngine({}), notes, 1.25)
+  assert.equal(excluded.parity.moveConflict, undefined)
+  assert.ok(excluded.motion.fastSteps.length > checked.motion.fastSteps.length)
+  assert.ok(excluded.parity.states.every(s => s.leftToe < 0 && s.rightToe < 0))
 })
 
 test("a side-panel jump with explicit foot assignments keeps those assignments", () => {
@@ -378,7 +382,7 @@ test("a side-panel jump with explicit foot assignments keeps those assignments",
 })
 
 test("retimes a hold pivot after a chart edit just as a fresh solve would", () => {
-  const engine = new ParityInternals("dance-single", "Minimal effort")
+  const engine = moveEngine({ bracket: "allow" })
   const notes = holdSequence()
   playSequence(engine, notes, 1)
   const seconds = beat => beat * 0.375 + (beat >= 5.5 ? 0.2 : 0)
@@ -389,12 +393,7 @@ test("retimes a hold pivot after a chart edit just as a fresh solve would", () =
   )
   const end = edited.at(-1).beat
   const result = engine.compute(5.5, end, edited, timing)
-  const fresh = new ParityInternals("dance-single", "Minimal effort").compute(
-    0,
-    end,
-    edited,
-    timing
-  )
+  const fresh = moveEngine({ bracket: "allow" }).compute(0, end, edited, timing)
   assert.deepEqual(result.rowTimestamps, fresh.rowTimestamps)
   assert.deepEqual(
     result.states.map(s => [s.second, s.footColumns]),
@@ -489,7 +488,15 @@ test("unset and legacy move settings follow all four style defaults", () => {
       { move: "swing", choice: "allow" },
       { move: "crossed", choice: "sometimes" },
     ]),
-    { swing: "allow", crossed: "default" }
+    { swing: "allow", crossed: "default", bracket: "exclude" }
+  )
+  assert.equal(
+    readMovePreferences([{ move: "bracket", choice: "default" }]).bracket,
+    "exclude"
+  )
+  assert.equal(
+    readMovePreferences([{ move: "bracket", choice: "allow" }]).bracket,
+    "allow"
   )
   for (const style of FOOTING_STYLES) {
     const notes = halfTurnNotes()
@@ -498,6 +505,100 @@ test("unset and legacy move settings follow all four style defaults", () => {
       playRotation(new ParityInternals("dance-single", style), notes).parity
     )
   }
+})
+
+test("every style splits a jump between feet and flags the first required bracket by default", () => {
+  for (const [type, pair, third] of [
+    ["dance-single", [1, 3], 0],
+    ["dance-double", [5, 7], 4],
+    ["pump-single", [2, 4], 0],
+    ["pump-double", [7, 9], 5],
+  ]) {
+    const notes = [
+      ...pair.map(col => note(0, col)),
+      ...[third, ...pair].map(col => note(1, col)),
+      note(2, third),
+    ]
+    const timing = { rate: 1, holds: new Map() }
+    for (const style of FOOTING_STYLES) {
+      const blocked = new ParityInternals(type, style).compute(
+        0,
+        2,
+        notes,
+        timing
+      )
+      assert.deepEqual(blocked.moveConflict, { beat: 1, moves: ["bracket"] })
+      assert.deepEqual(
+        blocked.rowTimestamps.map(row => row.beat),
+        [0]
+      )
+      assert.deepEqual([...blocked.parityLabels.values()].sort(), [left, right])
+      const allowed = moveEngine({ bracket: "allow" }, style, type).compute(
+        0,
+        2,
+        notes,
+        timing
+      )
+      assert.equal(allowed.moveConflict, undefined)
+      assert.equal(allowed.parityLabels.size, notes.length)
+      assert.ok(
+        allowed.states[2].leftToe >= 0 || allowed.states[2].rightToe >= 0
+      )
+    }
+  }
+})
+
+test("a foot assigned to a hold and an adjacent tap needs permission to bracket", () => {
+  for (const [heel, toe] of [
+    [left, Foot.LEFT_TOE],
+    [right, Foot.RIGHT_TOE],
+  ]) {
+    const notes = [note(0, 1, heel, 2), note(1, 3, toe)]
+    const timing = { rate: 1, holds: new Map([[0, new Map([[1, 0.24]])]]) }
+    const engine = moveEngine({ crossed: "allow", swing: "allow" })
+    for (const clock of [undefined, timing]) {
+      const blocked = engine.compute(0, 1, notes, clock)
+      assert.deepEqual(blocked.moveConflict, { beat: 1, moves: ["bracket"] })
+      assert.equal(blocked.parityLabels.size, 1)
+      const allowed = moveEngine({ bracket: "allow" }).compute(
+        0,
+        1,
+        notes,
+        clock
+      )
+      assert.equal(allowed.moveConflict, undefined)
+      const active = allowed.states[2].action
+      assert.deepEqual([active[1], active[3]].sort(), [heel, toe])
+    }
+    notes[1] = note(1, 3)
+    const edited = engine.compute(1, 1, notes, timing)
+    assert.equal(edited.moveConflict, undefined)
+    assert.deepEqual([...edited.parityLabels.values()].sort(), [left, right])
+  }
+})
+
+test("Free style keeps the bracket exclusion after turning in the intro", () => {
+  const notes = [
+    note(0, 0, right),
+    note(0, 3, left),
+    note(1, 0, right),
+    note(1, 1),
+    note(1, 3, left),
+  ].map(n => ({ ...n, second: 4 + n.beat }))
+  const run = bracket =>
+    playRotation(
+      moveEngine({ crossed: "exclude", bracket }, "Free style"),
+      notes,
+      { lead: 4, beatLength: 1 }
+    )
+  const { parity, motion } = run("exclude")
+  assert.ok(motion.turn.angle && motion.turn.end <= notes[0].second)
+  assert.deepEqual(parity.moveConflict, { beat: 1, moves: ["bracket"] })
+  assert.equal(parity.parityLabels.size, 2)
+  assert.ok(parity.choreography.tracks.flat().every(hit => hit.toe < 0))
+  const allowed = run("allow").parity
+  assert.equal(allowed.moveConflict, undefined)
+  assert.equal(allowed.parityLabels.size, notes.length)
 })
 
 test("allowing a side swing can reduce effort when the fast-step counts tie", () => {
@@ -701,7 +802,7 @@ test("both feet exceeding the limit on a forced jump count as one fast beat", ()
   }
 })
 
-test("a forced swing stops published assignments before the conflict and an edit can remove it", () => {
+test("a forced swing stops assignments until an edit makes an allowed bracket possible", () => {
   for (const type of ["dance-single", "dance-double"]) {
     const off = type === "dance-single" ? 0 : 4
     const notes = [
@@ -711,7 +812,8 @@ test("a forced swing stops published assignments before the conflict and an edit
       note(2, off),
       note(3, off + 3),
     ]
-    const engine = moveEngine({ swing: "exclude" }, "Minimal effort", type)
+    const prefs = { swing: "exclude", bracket: "allow" }
+    const engine = moveEngine(prefs, "Minimal effort", type)
     const result = engine.compute(0, 3, notes)
     assert.deepEqual(result.moveConflict, { beat: 1, moves: ["swing"] })
     assert.deepEqual(
@@ -750,11 +852,7 @@ test("a forced swing stops published assignments before the conflict and an edit
     )
     assert.deepEqual(
       edited,
-      moveEngine({ swing: "exclude" }, "Minimal effort", type).compute(
-        0,
-        3,
-        notes
-      )
+      moveEngine(prefs, "Minimal effort", type).compute(0, 3, notes)
     )
   }
 })

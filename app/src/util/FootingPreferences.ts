@@ -1,5 +1,6 @@
 import type { Simfile } from "../chart/sm/Simfile"
 import {
+  DEFAULT_MOVES,
   FOOTING_MOVES,
   readMovePreferences,
   type FootingMove,
@@ -29,7 +30,7 @@ export function saveMovePreferences(song: Simfile, values: MovePreferences) {
     if (values[move] !== saved[move]) songExceptions.get(song)?.delete(move)
   }
   Options.chart.parity.movePreferences = FOOTING_MOVES.filter(
-    move => values[move] !== "default"
+    move => values[move] !== DEFAULT_MOVES[move]
   ).map(move => ({ move, choice: values[move] }))
   Options.saveOptions()
 }

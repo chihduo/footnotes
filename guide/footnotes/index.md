@@ -23,7 +23,7 @@ For more songs, open the [Songs page](https://chihduo.github.io/footnotes/songs/
 - A foot that holds a panel for a hold note stays on it until the hold ends.
 - When the chart asks you to cross over or turn, the bot's feet cross and turn too.
 
-The bot plans the footing for the whole chart: it moves your feet as little as it can and avoids swinging a foot across the pad, alternates feet when that's comfortable, steps twice with the same foot when steps are slow, and never puts both feet on one arrow or one foot on two arrows.
+The bot plans the footing for the whole chart. It moves your feet as little as it can, avoids swinging a foot across the pad, alternates feet when that's comfortable, and can step twice with the same foot when steps are slow. By default it assigns each foot to one panel at a time. You can allow one foot to press two neighboring panels in **Footing → Move preferences…**.
 [How the bot chooses your feet](./footing) explains the rules.
 The footing is a suggestion, so trust your body when a step feels wrong.
 

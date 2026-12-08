@@ -9,6 +9,7 @@ import {
   type FootingMove,
   type MoveChoice,
 } from "../../../chart/stats/parity/FootingMoves"
+import { STAGE_LAYOUTS } from "../../../chart/stats/parity/StageLayouts"
 import {
   allowMovesForSong,
   clearSongExceptions,
@@ -26,12 +27,16 @@ const moveDescriptions = {
     "Keep one foot on Up or Down while the other moves between Left and Right.",
   crossed:
     "Face the screen with your left foot on Right and your right foot on Left.",
+  bracket:
+    "Press two neighboring panels at the same time with the heel and toe of one foot. This is called a bracket.",
 }
-const styleHints = {
+const defaultHints = {
   swing:
     "When plans have the same number of fast steps, the bot prefers fewer side-to-side swings.",
   crossed:
     "When plans have the same number of fast steps, the bot prefers fewer crossed stances.",
+  bracket:
+    "Use one foot per panel. If a chart requires a bracket, the bot flags that beat.",
 }
 
 const panels = [
@@ -84,11 +89,17 @@ function PadExample({ move }: { move: FootingMove }) {
               description="Left foot stays on Down, right foot steps on Left."
             />
           </>
-        ) : (
+        ) : move === "crossed" ? (
           <Pad
             feet={{ Left: "R", Right: "L" }}
             caption="Facing the screen"
             description="Right foot on Left, left foot on Right, facing the screen."
+          />
+        ) : (
+          <Pad
+            feet={{ Down: "R", Right: "R" }}
+            caption="One foot on Down and Right"
+            description="The right foot presses Down and Right together."
           />
         )}
         <div className="move-pad-key">
@@ -115,17 +126,16 @@ export function MovePreferencesDialog({
   app,
   chart,
   style,
-  applicable,
   onClose,
 }: {
   app: App
   chart: Chart
   style: string
-  applicable: boolean
   onClose: () => void
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const rate = useOption<number>("audio.rate")
+  const layout = STAGE_LAYOUTS[chart.gameType.id]
   const saved = savedMovePreferences()
   const effective = effectiveMovePreferences(chart.sm)
   const [draft, setDraft] = useState(saved)
@@ -243,10 +253,11 @@ export function MovePreferencesDialog({
           ×
         </button>
       </header>
-      {!applicable && (
+      {!layout?.lateralSupports.length && (
         <p>
-          These moves apply to four-panel dance singles and doubles. You can
-          save choices for those charts here.
+          {layout
+            ? "On Pump charts, the two-panel preference applies. Swing and crossed-feet choices apply to Dance charts."
+            : "You can save these choices for Dance and Pump singles and doubles."}
         </p>
       )}
       {FOOTING_MOVES.map(move => (
@@ -264,14 +275,20 @@ export function MovePreferencesDialog({
                 setDraft({ ...draft, [move]: e.target.value as MoveChoice })
               }
             >
-              <option value="default">Style default</option>
+              {DEFAULT_MOVES[move] === "default" && (
+                <option value="default">Style default</option>
+              )}
               <option value="allow">Allow</option>
-              <option value="exclude">Exclude</option>
+              <option value="exclude">
+                {DEFAULT_MOVES[move] === "exclude"
+                  ? "Exclude (default)"
+                  : "Exclude"}
+              </option>
             </select>
           </div>
           <p className="move-hint" id={"move-hint-" + move}>
-            {draft[move] === "default"
-              ? styleHints[move]
+            {draft[move] === DEFAULT_MOVES[move]
+              ? defaultHints[move]
               : draft[move] === "allow"
                 ? "The bot may use this move to reduce fast steps or when the selected style prefers it."
                 : "Flag the affected beat if the chart requires this move."}
@@ -283,7 +300,7 @@ export function MovePreferencesDialog({
         </section>
       ))}
       <div className="move-outcome" aria-live="polite">
-        {applicable && conflict && (
+        {layout && conflict && (
           <div className="move-conflict">
             <strong>
               Footing conflict at beat {+conflict.beat.toFixed(3)}
@@ -310,7 +327,7 @@ export function MovePreferencesDialog({
           </div>
         )}
         {compared &&
-          applicable &&
+          layout &&
           (after ? (
             !conflict && (
               <div className="move-result">
@@ -343,7 +360,7 @@ export function MovePreferencesDialog({
       <footer>
         <button
           type="button"
-          disabled={FOOTING_MOVES.every(m => draft[m] === "default")}
+          disabled={FOOTING_MOVES.every(m => draft[m] === DEFAULT_MOVES[m])}
           onClick={() => setDraft({ ...DEFAULT_MOVES })}
         >
           Restore defaults

@@ -18,7 +18,11 @@ import {
   type Contact,
   type DancerTiming,
 } from "../../../gui/dancer/DancerFootwork"
-import type { MovePreferences } from "./FootingMoves"
+import {
+  MOVE_EDGES,
+  excludedFootingMoves,
+  type MovePreferences,
+} from "./FootingMoves"
 import { Foot, type Row } from "./ParityDataTypes"
 import type { ParityGraphNode } from "./ParityInternals"
 import { switchesHold } from "./RowStatCalculator"
@@ -39,8 +43,10 @@ interface Future {
 function playableGraph(
   initial: ParityGraphNode,
   rows: { nodes: ParityGraphNode[] }[],
-  moves: Readonly<MovePreferences>
+  moves: Readonly<MovePreferences>,
+  layout: StageLayout
 ) {
+  const excluded = excludedFootingMoves(moves, layout)
   const graph = new Map<ParityGraphNode, Future>()
   let children = new Map(rows.at(-1)?.nodes.map(n => [n.key, n]))
   for (let i = rows.length - 2; i >= -1; i--) {
@@ -49,11 +55,7 @@ function playableGraph(
       let faults = Infinity
       const arcs: Arc[] = []
       for (const [key, edge] of node.children) {
-        if (
-          (moves.swing === "exclude" && edge.ANCHORED_SWING) ||
-          (moves.crossed === "exclude" && edge.REVERSED_SIDES)
-        )
-          continue
+        if (excluded.some(move => edge[MOVE_EDGES[move]])) continue
         const to = children.get(key)
         if (!to) continue
         const suffix = graph.get(to)
@@ -271,7 +273,7 @@ export function planFastSteps(
 ) {
   if (!rows.length) return
   const { rate } = timing
-  const graph = playableGraph(initial, nodeRows, moves)
+  const graph = playableGraph(initial, nodeRows, moves, layout)
   const shoes = [-1, 1].map(sign => {
     const last = neutral(sign)
     return { last, support: -Infinity, anchor: last.yaw, reach: 0 }

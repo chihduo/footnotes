@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react"
 import type { App } from "../../../App"
 import {
+  DEFAULT_MOVES,
+  FOOTING_MOVES,
   readMovePreferences,
   type MoveSetting,
 } from "../../../chart/stats/parity/FootingMoves"
 import { FOOTING_STYLES } from "../../../chart/stats/parity/ParityDataTypes"
-import { STAGE_LAYOUTS } from "../../../chart/stats/parity/StageLayouts"
 import { EventHandler } from "../../../util/EventHandler"
 import { useOption } from "../../../util/Hooks"
 import { Options } from "../../../util/Options"
@@ -16,8 +17,9 @@ import "./footing.css"
 export function FootingControl({ app }: { app: App }) {
   const style = useOption<string>("chart.parity.footingStyle")
   const moves = useOption<MoveSetting[]>("chart.parity.movePreferences")
-  const custom = Object.values(readMovePreferences(moves)).filter(
-    choice => choice !== "default"
+  const saved = readMovePreferences(moves)
+  const custom = FOOTING_MOVES.filter(
+    move => saved[move] !== DEFAULT_MOVES[move]
   ).length
   const [menu, setMenu] = useState(false)
   const [dialog, setDialog] = useState(false)
@@ -176,9 +178,6 @@ export function FootingControl({ app }: { app: App }) {
           app={app}
           chart={chart}
           style={style}
-          applicable={
-            !!STAGE_LAYOUTS[chart.gameType.id]?.lateralSupports.length
-          }
           onClose={close}
         />
       )}

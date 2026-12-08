@@ -6,7 +6,7 @@ Rhythm games call this the chart's parity, and Footnotes works it out with SMEdi
 
 ## The rules
 
-1. **One foot per arrow, two for a jump.** Each arrow is stepped by one foot. When two arrows start together, the bot usually lands one foot on each.
+1. **One foot per arrow, two for a jump.** By default, when two arrows start together, the bot lands one foot on each.
 2. **Two feet never share an arrow.** If one foot is standing on an arrow, putting the other foot on it doesn't press it again. So when the same arrow comes twice in a row, the foot that's already on it steps it again. On the bot, that foot disappears for a moment and lands again on the beat.
 3. **Move as little as you can.** Every move takes effort, more the farther a foot travels and much more the faster it has to get there. The bot keeps a foot where it is when it can, and plans ahead: if an arrow is coming back soon, it leaves a foot near it. [How effort is counted](#how-effort-is-counted) has the details.
 4. **Free the foot on Up or Down.** With **Style default**, all footing styles prefer to leave Up or Down before the other foot has to swing from Left to Right or back. This also applies on doubles when the two side arrows lie on opposite sides of the planted foot. A sustained hold or a foot assignment in the chart editor can still require the swing.
@@ -15,7 +15,7 @@ Rhythm games call this the chart's parity, and Footnotes works it out with SMEdi
 7. **Favor alternating in fast passages.** At intervals of 0.2 seconds or less, the bot prefers to alternate. It can still take two steps with one foot to free the other foot from Up or Down.
 8. **Face the screen.** Minimal effort, Natural and Alternating keep the dancer facing the screen. At the same Fast steps count, the default preference favors fewer stances with the left foot on Right and the right foot on Left.
 9. **Keep holds pressed.** The shoe stays in contact with the panel through the end of the hold.
-10. **Use the heel and toes together when needed.** If three arrows fall together, or a jump comes during a hold, one foot can cover two neighboring panels. When one hold ends exactly as a neighboring hold begins, the foot can also pivot with the heel on one panel and the toes on the other.
+10. **Brackets are optional.** A bracket uses the heel and toe of one foot to press two neighboring panels at once. The bot excludes brackets by default. Allowing them can make a three-arrow row or a jump during a hold playable. The same setting covers a pivot from the end of one hold onto the start of another.
 
 On four-panel singles, **Free style** can turn 90° or 180° during the intro, turn sideways during a break, or follow charted taps and jumps into a half-turn. It chooses at most one turn when the shoes and body have time to rotate. A turn can reduce the number of rows marked **Fast steps** at your playback rate or make a passage playable with your move preferences. After a half-turn, the left foot can stand on Right and the right foot on Left with the legs side by side. The arrow labels still name the physical foot. The dancer faces the screen again after the song.
 
@@ -84,16 +84,17 @@ The bot switches to the new footing straight away.
 
 ## Move preferences
 
-Open **Footing → Move preferences…** in the bottom bar. On dance singles and doubles you can adjust two moves independently.
+Open **Footing → Move preferences…** in the bottom bar. All three settings apply to Dance singles and doubles. The bracket setting also applies to Pump singles and doubles.
 
-| Move | What the dancer does |
-| --- | --- |
-| Side-to-side swing | Keeps one foot on Up or Down while the other travels between Left and Right. |
-| Crossed feet on Left and Right | Faces the screen with the left foot on Right and the right foot on Left. Free style can still turn around and reach those arrows with uncrossed legs. |
+| Move | Default | What the dancer does |
+| --- | --- | --- |
+| Side-to-side swing | Style default | Keeps one foot on Up or Down while the other travels between Left and Right. |
+| Crossed feet on Left and Right | Style default | Faces the screen with the left foot on Right and the right foot on Left. Free style can still turn around and reach those arrows with uncrossed legs. |
+| Two panels with one foot | Exclude | Presses two panels at once with one shoe, such as Down and Right. |
 
 **Style default** favors avoiding the move when plans tie on fast beats. **Allow** lets the selected style use the move freely. **Exclude** rules the move out even if this increases the number of fast beats. The pad examples use blue **L** for the left foot and orange **R** for the right foot.
 
-**Apply** remembers your choices across songs on this device and recalculates at the current playback position. Compare the **Fast steps** counts at your current speed, then choose **Show first changed beat** to see where the new footing starts to differ. **Restore defaults** resets both choices when you apply.
+**Apply** remembers your choices across songs on this device and recalculates at the current playback position. Compare the **Fast steps** counts at your current speed, then choose **Show first changed beat** to see where the new footing starts to differ. **Restore defaults** resets all three choices when you apply.
 
 If the bot cannot complete a passage with your exclusions, the Footing control shows the first affected beat. The music can continue, and the bot shows foot assignments up to that beat. Choose **Show affected beat** to inspect it or **Allow for this song** to make a temporary exception across difficulties in the current song. Opening another song or reloading uses your saved choices.
 

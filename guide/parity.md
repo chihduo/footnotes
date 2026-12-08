@@ -17,7 +17,7 @@ All footing styles minimize the number of **Fast steps** at the selected playbac
 **Natural** lets a foot step twice in a row when steps are slow and never puts both feet on one arrow, and Minimal effort keeps these rules.
 **Alternating** favors alternating feet, even in slow passages.
 These three styles keep the dancer facing the screen. **Free style** uses Minimal effort scoring and can turn on four-panel singles when doing so reduces fast steps.
-On Dance single and double charts, the default preference favors fewer swings around a foot planted on Up or Down when the warning counts tie. The bot can press two neighboring arrows with one foot (a bracket) to maintain a hold, cover a three-arrow row, or reduce fast beats.
+On Dance single and double charts, the default preference favors fewer swings around a foot planted on Up or Down when the warning counts tie. All styles exclude pressing two neighboring arrows with one foot (a bracket) by default. In **Footing → Move preferences…**, set **Two panels with one foot** to **Allow** to use brackets during holds, on three-arrow rows, or to reduce fast beats.
 See [How the bot chooses your feet](./footnotes/footing) for the rules.
 
 ::: tip
