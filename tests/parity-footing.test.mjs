@@ -595,7 +595,7 @@ test("an on-beat tap can use one of two ending holds in every footing style", ()
     assert.ok(parity.states.every(s => s.leftToe < 0 && s.rightToe < 0))
     const held = motion.tracks[0].find(c => c.beat === 0)
     const tap = motion.tracks[0].find(c => c.beat === 1)
-    assert.ok(tap.start >= beatLength - 0.10000001 && tap.start < beatLength)
+    assert.ok(tap.start >= beatLength / 2 - 1e-8 && tap.start < beatLength)
     assert.equal(held.holdEnd, tap.start)
     assert.equal(motion.sample(tap.start - 0.001).left.holding, true)
     const mid = motion.sample((tap.start + beatLength) / 2)
@@ -608,8 +608,9 @@ test("an on-beat tap can use one of two ending holds in every footing style", ()
 
 test("a tap before the tail uses real playback time and a released hold stays released", () => {
   const beatLength = 0.5
+  const tailBeat = 2.25
   const notes = [
-    note(0, 1, left, 2.125),
+    note(0, 1, left, tailBeat),
     note(0, 3, right, 4),
     note(2, 0),
     note(2 + 1 / 12, 0),
@@ -620,17 +621,23 @@ test("a tap before the tail uses real playback time and a released hold stays re
     playRotation(engine, notes, { rate, from, beatLength })
   const { parity, motion } = run(1)
   assert.equal(parity.moveConflict, undefined)
-  for (const row of parity.states.filter(s => s.beat >= 2 && s.beat < 2.125)) {
+  for (const row of parity.states.filter(
+    s => s.beat >= 2 && s.beat < tailBeat
+  )) {
     assert.equal(row.action[0], left)
     assert.equal(row.action[1], Foot.NONE)
     assert.equal(row.action[3], right)
   }
   const tap = motion.tracks[0].find(c => c.beat === 2)
-  const tail = 2.125 * beatLength
-  assert.ok(tap.start >= tail - 0.10000001 && tap.start < tap.second)
+  const tail = tailBeat * beatLength
+  assert.equal(
+    parity.states.find(s => s.beat === 2).releasedHolds.get(1),
+    tail - 0.2
+  )
+  assert.ok(tap.start >= tail - 0.2 - 1e-8 && tap.start < tap.second)
   assert.equal(tap.overLimit, true)
   assert.equal(motion.tracks[1].find(c => c.beat === 0).holdEnd, 2)
-  // At half speed the overlap lasts 125 real milliseconds. Even a partial
+  // A 125 ms overlap at normal speed lasts 250 ms at half speed. Even a partial
   // recalculation must discard the faster rate's release choices.
   assert.deepEqual(run(0.5, 3).parity.moveConflict, {
     beat: 2,

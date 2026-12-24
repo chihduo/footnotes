@@ -6,7 +6,7 @@ import {
   type Row,
 } from "./ParityDataTypes"
 
-const MAX_EARLY_RELEASE_SECONDS = 0.1
+const MAX_EARLY_RELEASE_SECONDS = 0.2
 
 // Chart seconds at which each shoe may start leaving an ending hold.
 // The limit is in real time. Even a short hold must last at least half its duration.
