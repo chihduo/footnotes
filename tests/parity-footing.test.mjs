@@ -577,6 +577,99 @@ test("a foot assigned to a hold and an adjacent tap needs permission to bracket"
   }
 })
 
+test("an on-beat tap can use one of two ending holds in every footing style", () => {
+  const beatLength = 60 / 170
+  const notes = [
+    note(0, 1, left, 1),
+    note(0, 3, right, 1),
+    note(1, 0),
+    note(2, 1),
+  ].map(n => ({ ...n, second: n.beat * beatLength }))
+  for (const style of FOOTING_STYLES) {
+    const { parity, motion } = playRotation(moveEngine({}, style), notes, {
+      beatLength,
+    })
+    assert.equal(parity.moveConflict, undefined)
+    assert.equal(parity.parityLabels.size, notes.length)
+    assert.equal(parity.parityLabels.get("1.000-0"), left)
+    assert.ok(parity.states.every(s => s.leftToe < 0 && s.rightToe < 0))
+    const held = motion.tracks[0].find(c => c.beat === 0)
+    const tap = motion.tracks[0].find(c => c.beat === 1)
+    assert.ok(tap.start >= beatLength - 0.10000001 && tap.start < beatLength)
+    assert.equal(held.holdEnd, tap.start)
+    assert.equal(motion.sample(tap.start - 0.001).left.holding, true)
+    const mid = motion.sample((tap.start + beatLength) / 2)
+    assert.ok(mid.left.lift > 0 && !mid.left.holding)
+    assert.ok(mid.right.holding && mid.right.contact && mid.right.lift === 0)
+    assert.equal(motion.sample(beatLength).left.heel, 0)
+    assert.equal(tap.overLimit, false)
+  }
+})
+
+test("a tap before the tail uses real playback time and a released hold stays released", () => {
+  const beatLength = 0.5
+  const notes = [
+    note(0, 1, left, 2.125),
+    note(0, 3, right, 4),
+    note(2, 0),
+    note(2 + 1 / 12, 0),
+    note(3, 2),
+  ].map(n => ({ ...n, second: n.beat * beatLength }))
+  const engine = moveEngine({})
+  const run = (rate, from = 0) =>
+    playRotation(engine, notes, { rate, from, beatLength })
+  const { parity, motion } = run(1)
+  assert.equal(parity.moveConflict, undefined)
+  for (const row of parity.states.filter(s => s.beat >= 2 && s.beat < 2.125)) {
+    assert.equal(row.action[0], left)
+    assert.equal(row.action[1], Foot.NONE)
+    assert.equal(row.action[3], right)
+  }
+  const tap = motion.tracks[0].find(c => c.beat === 2)
+  const tail = 2.125 * beatLength
+  assert.ok(tap.start >= tail - 0.10000001 && tap.start < tap.second)
+  assert.equal(tap.overLimit, true)
+  assert.equal(motion.tracks[1].find(c => c.beat === 0).holdEnd, 2)
+  // At half speed the overlap lasts 125 real milliseconds. Even a partial
+  // recalculation must discard the faster rate's release choices.
+  assert.deepEqual(run(0.5, 3).parity.moveConflict, {
+    beat: 2,
+    moves: ["bracket"],
+  })
+  assert.deepEqual(run(1, 3).parity, parity)
+  assert.equal(
+    playRotation(moveEngine({ bracket: "allow" }), notes, {
+      rate: 0.5,
+      beatLength,
+    }).parity.moveConflict,
+    undefined
+  )
+})
+
+test("a short hold keeps at least half its duration and a stop can put the tail out of reach", () => {
+  const notes = [note(0, 1, left, 1), note(0, 3, right, 4), note(0.25, 0)]
+  const engine = moveEngine({})
+  function conflict(tapTime, tailTime) {
+    const edited = notes.map(n => ({ ...n, second: n.beat ? tapTime : 0 }))
+    const timing = {
+      rate: 1,
+      holds: new Map([
+        [
+          0,
+          new Map([
+            [1, tailTime],
+            [3, 2],
+          ]),
+        ],
+      ]),
+    }
+    return engine.compute(0, 4, edited, timing).moveConflict
+  }
+  assert.deepEqual(conflict(0.02, 0.06), { beat: 0.25, moves: ["bracket"] })
+  assert.equal(conflict(0.04, 0.06), undefined)
+  assert.deepEqual(conflict(0.04, 1.06), { beat: 0.25, moves: ["bracket"] })
+})
+
 test("Free style keeps the bracket exclusion after turning in the intro", () => {
   const notes = [
     note(0, 0, right),

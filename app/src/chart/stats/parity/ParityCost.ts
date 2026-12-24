@@ -233,7 +233,7 @@ export class ParityCostCalculator {
     let cost = 0
 
     for (let c = 0; c < row.holds.length; c++) {
-      if (row.holds[c] === undefined) continue
+      if (row.holds[c] === undefined || !data.resultState.action[c]) continue
       if (row.holds[c]!.beat < data.initialState.beat) continue // the new hold wasn't there in the previous row
       const initialFoot = data.initialState.combinedColumns[c]
       const resultFoot = data.resultState.combinedColumns[c]
@@ -779,7 +779,7 @@ export class ParityCostCalculator {
   private holdTransfers(before: ParityState, after: ParityState, row: Row) {
     let transfers = 0
     for (let col = 0; col < row.holds.length; col++) {
-      if (!row.holds[col]) continue
+      if (!row.holds[col] || !after.action[col]) continue
       const oldFoot = before.combinedColumns[col]
       const newFoot = after.combinedColumns[col]
       if (

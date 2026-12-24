@@ -260,6 +260,7 @@ export class ParityState {
   combinedColumns: Foot[] = []
   movedFeet: Set<Foot> = new Set()
   holdFeet: Set<Foot> = new Set()
+  releasedHolds?: Map<number, number>
   frontFoot: Foot | null = null
   second: number
   beat: number
@@ -271,6 +272,9 @@ export class ParityState {
     this.second = row.second
     this.beat = row.beat
     this.rowKey = row.id
+    if (row.holdReleaseFrom)
+      for (const [col, from] of row.holdReleaseFrom)
+        if (!action[col]) (this.releasedHolds ??= new Map()).set(col, from)
     this.action = [...action]
     this.footColumns = [...columns]
   }
@@ -321,6 +325,7 @@ export interface Row {
   notes: (NotedataEntry | undefined)[]
   holds: (HoldNotedataEntry | undefined)[]
   holdTails: Set<number>
+  holdReleaseFrom?: ReadonlyMap<number, number>
   mines: (number | undefined)[]
   fakeMines: (number | undefined)[]
   second: number

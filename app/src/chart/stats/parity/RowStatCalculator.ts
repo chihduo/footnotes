@@ -20,7 +20,7 @@ export function switchesHold(
   row: Row
 ) {
   return row.holds.some((hold, col) => {
-    if (!hold || hold.beat < before.beat) return false
+    if (!hold || hold.beat < before.beat || !after.action[col]) return false
     const old = before.combinedColumns[col],
       current = after.combinedColumns[col]
     return old !== current && old !== OTHER_PART_OF_FOOT[current]

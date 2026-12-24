@@ -39,6 +39,8 @@ export interface Contact {
   second: number
   beat: number
   start: number
+  // Earliest takeoff from the preceding hold when this step uses its release window.
+  releaseFrom?: number
   x: number
   z: number
   yaw: number
@@ -125,7 +127,7 @@ export function swingStart(
   old: Contact,
   support: number,
   rate: number,
-  holdEnd = old.holdEnd
+  holdEnd = hit.releaseFrom ?? old.holdEnd
 ) {
   const dwell = Math.min(
     MAX_DWELL_SECONDS * rate,
@@ -304,6 +306,8 @@ export function planFootwork(
         comfortableSwingSeconds(distance, hit.height, turn, hit.jump)
       )
       hit.start = hit.second - duration * rate
+      if (hit.releaseFrom !== undefined)
+        old.holdEnd = Math.min(old.holdEnd, hit.start)
       // A single panel accepts any shoe angle. A bracket must reach both.
       const maxTurn = (duration * FOOT_TURN_LIMIT) / peakSlope
       if (hit.toe < 0) hit.yaw = old.yaw + clamp(turn, -maxTurn, maxTurn)

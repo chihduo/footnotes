@@ -141,9 +141,7 @@ function transition(
 ) {
   if (!contact) return { shoe: old, choices: stationary, turnFast: false }
   const { hit, pinPrevious, release } = contact
-  const holdEnd = release
-    ? Math.min(old.last.holdEnd, second)
-    : old.last.holdEnd
+  const holdEnd = release ? Math.min(old.last.holdEnd, second) : undefined
   const window =
     (hit.second - swingStart(hit, old.last, otherSupport, rate, holdEnd)) / rate
   let reach = Math.min(

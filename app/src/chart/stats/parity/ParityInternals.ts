@@ -18,6 +18,7 @@ import {
 } from "../../sm/NoteTypes"
 import { ParityCostCalculator } from "./ParityCost"
 import { planFastSteps } from "./FastStepPlanner"
+import { canReleaseHolds, holdReleaseTimes } from "./HoldRelease"
 import {
   FEET,
   Foot,
@@ -108,6 +109,7 @@ export class ParityInternals {
   private readonly footing: FootingStyle
   private readonly moves: Readonly<MovePreferences>
   private readonly excludedMoves: FootingMove[]
+  private rowTimingRate?: number
 
   private readonly initialRow = {
     notes: [],
@@ -515,7 +517,25 @@ export class ParityInternals {
     timing?: DancerTiming
   ): ParityComputeData | null {
     if (this.layout == undefined) return null
-    const updatedRows = this.recalculateRows(startBeat, endBeat, notedata)
+    if (timing?.rate !== this.rowTimingRate) {
+      startBeat = Math.min(
+        startBeat,
+        notedata[0]?.beat ?? startBeat,
+        this.notedataRows[0]?.beat ?? startBeat
+      )
+      endBeat = Math.max(
+        endBeat,
+        notedata.at(-1)?.beat ?? endBeat,
+        this.notedataRows.at(-1)?.beat ?? endBeat
+      )
+      this.rowTimingRate = timing?.rate
+    }
+    const updatedRows = this.recalculateRows(
+      startBeat,
+      endBeat,
+      notedata,
+      timing
+    )
     const updatedStates = this.recalculateStates(updatedRows)
     const updatedCosts = this.computeCosts(updatedStates)
     const crossingPlan = this.computeBestPath(updatedCosts, timing)
@@ -632,7 +652,12 @@ export class ParityInternals {
   }
 
   // Regenerates the rows for the given range of beats.
-  recalculateRows(startBeat: number, endBeat: number, notedata: Notedata) {
+  recalculateRows(
+    startBeat: number,
+    endBeat: number,
+    notedata: Notedata,
+    timing?: DancerTiming
+  ) {
     const rowTimeStart = performance.now()
 
     // Remove previous rows in the range
@@ -764,7 +789,6 @@ export class ParityInternals {
             overrides,
             id: "",
           })
-          rows.at(-1)!.id = this.rowToKey(rows.at(-1)!)
         }
         lastColumnSecond = note.second
         lastColumnBeat = note.beat
@@ -821,7 +845,10 @@ export class ParityInternals {
         overrides,
         id: "",
       })
-      rows.at(-1)!.id = this.rowToKey(rows.at(-1)!)
+    }
+    for (const row of rows) {
+      row.holdReleaseFrom = holdReleaseTimes(row, timing)
+      row.id = this.rowToKey(row)
     }
 
     // Update the next row if needed
@@ -883,27 +910,18 @@ export class ParityInternals {
     while (rowIndex < this.notedataRows.length - 1) {
       let nodes = this.nodeRows[rowIndex]?.nodes ?? [this.initialNode]
       const newNodes = new Set<ParityGraphNode>()
+      const row = this.notedataRows[rowIndex + 1]
+      let permutations = this.getPossibleActions(row)
+      if (row.overrides.some(p => p)) {
+        permutations = this.filterActions(row, permutations, row.overrides)
+      }
 
       for (const node of nodes) {
         this.nEdges -= node.children.size
         node.children.clear()
-        let permutations = this.getPossibleActions(
-          this.notedataRows[rowIndex + 1]
-        )
-        if (this.notedataRows[rowIndex + 1].overrides.some(p => p)) {
-          permutations = this.filterActions(
-            this.notedataRows[rowIndex + 1],
-            permutations,
-            this.notedataRows[rowIndex + 1].overrides
-          )
-        }
-
         for (const permutation of permutations) {
-          const newState = this.initResultState(
-            node.state,
-            this.notedataRows[rowIndex + 1],
-            permutation
-          )
+          if (!canReleaseHolds(node.state, row, permutation)) continue
+          const newState = this.initResultState(node.state, row, permutation)
           const newKey = newState.toKey()
           let newNode = this.nodeMap.get(newKey)
           if (!newNode) {
@@ -1225,6 +1243,7 @@ export class ParityInternals {
     let s = ""
     for (let i = 0; i < this.layout.columnCount; i++) {
       if (row.notes[i] || row.holds[i]) s += i
+      if (row.holdReleaseFrom?.has(i)) s += "?"
     }
     return s
   }
@@ -1279,6 +1298,8 @@ export class ParityInternals {
         newColumns[column] = foot
         permutations.push(...this.generateActions(row, newColumns, column + 1))
       }
+      if (row.holdReleaseFrom?.has(column))
+        permutations.push(...this.generateActions(row, columns, column + 1))
       return permutations
     }
     return this.generateActions(row, columns, column + 1)
@@ -1470,6 +1491,8 @@ export class ParityInternals {
       }
     }
     holdString = holdString.replace(/0+$/, "")
+    if (row.holdReleaseFrom)
+      holdString += "@" + [...row.holdReleaseFrom].join("|")
     let overrideString = ""
     for (let i = 0; i < this.layout.columnCount; i++) {
       if (row.overrides[i] !== undefined) {
@@ -1505,6 +1528,7 @@ export class ParityInternals {
     this.nEdges = 0
     this.nodeRows = []
     this.notedataRows = []
+    this.rowTimingRate = undefined
     this.deleteCache()
   }
 }

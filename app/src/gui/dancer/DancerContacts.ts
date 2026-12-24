@@ -90,6 +90,14 @@ export function chartContact(
         (c === old.heel || c === old.toe)
     )
   const fixedHold = keepsHold && !flexiblePivot
+  let releaseFrom: number | undefined
+  if (!keepsHold && row.releasedHolds && old.holdEnd >= row.second) {
+    // A shoe can cover two holds. The later required contact limits takeoff.
+    const endAt = (col: number) =>
+      row.releasedHolds?.get(col) ?? heldTo[col] ?? -Infinity
+    const from = Math.max(endAt(old.heel), endAt(old.toe))
+    if (from < old.holdEnd) releaseFrom = from
+  }
   return {
     pinPrevious: fixedHold,
     release: false,
@@ -97,6 +105,7 @@ export function chartContact(
       second: row.second,
       beat: row.beat,
       start: -Infinity,
+      releaseFrom,
       x: (b ? (a.x + b.x) / 2 : a.x) * PANEL_SPACING + edge,
       z: -(b ? (a.y + b.y) / 2 : a.y) * PANEL_SPACING,
       yaw: b

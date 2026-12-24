@@ -20,7 +20,7 @@ For more songs, open the [Songs page](https://chihduo.github.io/footnotes/songs/
 - The blue shoe is your **left** foot and the orange shoe is your **right** foot. Their colors match the foot highlights on the chart.
 - A foot moves onto a panel just as the arrow for that panel reaches the targets. The panel lights up when it's stepped on.
 - When a foot steps again on the panel it's already standing on, it lifts and lands again on the beat. In a jump, both shoes lift off the pad.
-- A foot that holds a panel for a hold note stays on it until the hold ends.
+- A foot normally stays on a hold until it ends. It can lift slightly early to reach a new arrow that overlaps the end of the hold.
 - When the chart asks you to cross over or turn, the bot's feet cross and turn too.
 
 The bot plans the footing for the whole chart. It moves your feet as little as it can, avoids swinging a foot across the pad, alternates feet when that's comfortable, and can step twice with the same foot when steps are slow. By default it assigns each foot to one panel at a time. You can allow one foot to press two neighboring panels in **Footing → Move preferences…**.
